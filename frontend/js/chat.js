@@ -148,7 +148,12 @@ export class ChatView {
 
   _resize() {
     this.input.style.height = "auto";
-    this.input.style.height = `${Math.min(this.input.scrollHeight, 160)}px`;
+    // While the chat page is hidden scrollHeight is 0: keep the natural one-row height then,
+    // or the box collapses to a thin strip that clips its text.
+    if (this.input.scrollHeight > 0) {
+      const border = this.input.offsetHeight - this.input.clientHeight;   // box-sizing: border-box
+      this.input.style.height = `${Math.min(this.input.scrollHeight + border, 160)}px`;
+    }
     const length = this.input.value.length;
     this.counter.textContent = `${length} / ${MAX_LEN}`;
   }

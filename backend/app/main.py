@@ -103,6 +103,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+        else:
+            # Website files: browsers may keep them but must check for a newer version
+            # (a cheap 304 via ETag), so a redeploy shows up on the next reload.
+            response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
     _add_http_routes(app)
