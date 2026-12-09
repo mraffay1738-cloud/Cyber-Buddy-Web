@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cyber Buddy</title>
+  <meta name="description" content="Cyber Buddy: an ESP32 AI desktop robot with an OLED face, touch sensors and a live web dashboard.">
+  <meta name="theme-color" content="#0f0e0c">
+  <!-- Leave empty when the backend serves this site. Set to e.g. https://api.example.com when hosted separately. -->
+  <meta name="cyberbuddy-api" content="">
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="css/styles.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <!-- ================= TOP BAR ================= -->
+  <header class="topbar">
+    <a class="brand" href="#/dashboard" aria-label="Cyber Buddy home">
+      <img src="assets/logo.svg" alt="" width="32" height="32">
+      <span>Cyber<strong>Buddy</strong></span>
+    </a>
+
+    <nav class="nav" id="nav" aria-label="Main">
+      <a href="#/dashboard" data-route="dashboard">Dashboard</a>
+      <a href="#/chat" data-route="chat">AI Chat</a>
+      <a href="#/device" data-route="device">Device</a>
+      <a href="#/emotions" data-route="emotions">Emotions</a>
+      <a href="#/hardware" data-route="hardware">Hardware</a>
+      <a href="#/about" data-route="about">About</a>
+    </nav>
+
+    <div class="topbar-right">
+      <span class="pill" id="device-pill" title="Is the physical robot connected?">
+        <span class="dot"></span><span class="pill-text">Robot: checking…</span>
+      </span>
+      <button class="btn btn-ghost btn-sm" id="auth-btn" type="button">Owner login</button>
+      <button class="nav-toggle" id="nav-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="nav">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
+  </header>
+
+  <div class="banner" id="server-banner" hidden>
+    Can't reach the Cyber Buddy server. Retrying… (a sleeping free server can take up to a minute to wake up)
+  </div>
+
+  <main id="main">
+
+    <!-- ================= DASHBOARD ================= -->
+    <section class="page" data-page="dashboard" aria-labelledby="dash-title">
+      <div class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">ESP32 · AI companion · Live</p>
+          <h1 id="dash-title">Meet <span class="accent">Cyber Buddy</span></h1>
+          <p class="lead">A desktop robot with an OLED face, touch sensors and a servo-driven head.
+            It talks to an AI, and every reply comes with an emotion you can see on its screen, live, right here.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#/chat">Chat with Cyber Buddy</a>
+            <a class="btn btn-ghost" href="#/hardware">See the hardware</a>
+          </div>
+        </div>
+
+        <figure class="device-frame">
+          <div class="device-bezel">
+            <canvas class="oled" id="hero-oled" aria-label="Cyber Buddy's current face"></canvas>
+          </div>
+          <figcaption>
+            <span class="state-label" id="hero-state">Waiting for status…</span>
+            <span class="muted" id="hero-expression"></span>
+          </figcaption>
+        </figure>
+      </div>
+
+      <div class="stats" id="stats">
+        <article class="stat"><h3>Robot</h3><p class="stat-value" id="stat-device">—</p><p class="stat-sub" id="stat-device-sub"></p></article>
+        <article class="stat"><h3>Last heartbeat</h3><p class="stat-value" id="stat-heartbeat">—</p><p class="stat-sub">every <span class="js-hb-interval">10</span> s</p></article>
+        <article class="stat"><h3>Current face</h3><p class="stat-value" id="stat-expression">—</p><p class="stat-sub" id="stat-expression-sub"></p></article>
+        <article class="stat"><h3>Mode</h3><p class="stat-value" id="stat-mode">—</p><p class="stat-sub">touch mood</p></article>
+        <article class="stat"><h3>Wi-Fi signal</h3><p class="stat-value" id="stat-signal">—</p><p class="stat-sub" id="stat-signal-sub"></p></article>
+        <article class="stat"><h3>Robot uptime</h3><p class="stat-value" id="stat-uptime">—</p><p class="stat-sub">since power-on</p></article>
+        <article class="stat"><h3>Last interaction</h3><p class="stat-value" id="stat-interaction">—</p><p class="stat-sub">touch or chat</p></article>
+        <article class="stat"><h3>Server</h3><p class="stat-value" id="stat-server">—</p><p class="stat-sub" id="stat-server-sub"></p></article>
+      </div>
+
+      <div class="grid-2">
+        <article class="card">
+          <header class="card-head"><h2>Latest activity</h2><span class="muted small">live</span></header>
+          <ul class="activity" id="activity-list"><li class="muted">No activity yet.</li></ul>
+        </article>
+        <article class="card">
+          <header class="card-head"><h2>How it works</h2></header>
+          <ol class="flow">
+            <li><strong>You type</strong> a message here or in the robot's Serial Monitor.</li>
+            <li><strong>The server</strong> asks the AI (OpenRouter) for a reply and an emotion.</li>
+            <li><strong>The reply</strong> appears in the chat, tagged with its emotion.</li>
+            <li><strong>The robot</strong> shows the same emotion on its OLED, through its own expression system.</li>
+          </ol>
+        </article>
+      </div>
+    </section>
+
+    <!-- ================= AI CHAT ================= -->
+    <section class="page" data-page="chat" aria-labelledby="chat-title" hidden>
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">AI Chat</p>
+          <h1 id="chat-title">Talk to Cyber Buddy</h1>
+        </div>
+        <p class="muted">The same AI as the robot's Serial Monitor. Every reply's emotion is sent to the OLED.</p>
+      </div>
+
+      <div class="chat-layout">
+        <article class="card chat-card">
+          <header class="card-head">
+            <h2>Conversation</h2>
+            <div class="card-head-actions">
+              <span class="pill pill-sm" id="chat-device-pill"><span class="dot"></span><span class="pill-text">Robot offline</span></span>
+              <button class="btn btn-ghost btn-sm" id="chat-clear" type="button">Clear</button>
+            </div>
+          </header>
+
+          <div class="chat-log" id="chat-log" aria-live="polite" aria-label="Conversation">
+            <p class="chat-empty muted" id="chat-empty">Say hello to start the conversation.</p>
+          </div>
+
+          <div class="typing" id="chat-typing" hidden>
+            <span></span><span></span><span></span>
+            <em>Cyber Buddy is thinking…</em>
+          </div>
+
+          <p class="error-banner" id="chat-error" role="alert" hidden></p>
+
+          <form class="composer" id="chat-form" autocomplete="off">
+            <label class="visually-hidden" for="chat-input">Message</label>
+            <textarea id="chat-input" rows="1" maxlength="500" placeholder="Message Cyber Buddy… (Enter to send, Shift+Enter for a new line)"></textarea>
+            <span class="counter muted small" id="chat-counter">0 / 500</span>
+            <button class="btn btn-primary" id="chat-send" type="submit">Send</button>
+          </form>
+
+          <div class="locked" id="chat-locked">
+            <div class="locked-box">
+              <img src="assets/logo.svg" alt="" width="48" height="48">
+              <h3>Chat is owner-only</h3>
+              <p class="muted">Every message uses the AI account and moves the physical robot's face, so chatting needs the owner's login. Everything else on this site is public.</p>
+              <button class="btn btn-primary" type="button" data-action="login">Owner login</button>
+            </div>
+          </div>
+        </article>
+
+        <aside class="card chat-side">
+          <header class="card-head"><h2>Live face</h2></header>
+          <div class="device-bezel device-bezel-sm">
+            <canvas class="oled" id="chat-oled" aria-label="Robot face"></canvas>
+          </div>
+          <p class="center"><span class="state-label" id="chat-face-label">—</span></p>
+          <p class="muted small center" id="chat-face-note"></p>
+          <hr>
+          <h3 class="small-title">Emotions the AI can choose</h3>
+          <ul class="chip-list" id="chat-legend"></ul>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ================= DEVICE STATUS ================= -->
+    <section class="page" data-page="device" aria-labelledby="device-title" hidden>
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Device Status</p>
+          <h1 id="device-title">Live robot status</h1>
+        </div>
+        <p class="muted">Everything here is reported by the ESP32 itself. If it stops sending heartbeats, it is shown as offline.</p>
+      </div>
+
+      <div class="device-hero card" id="device-hero">
+        <div class="big-state">
+          <span class="big-dot" id="dev-dot"></span>
+          <div>
+            <p class="big-state-text" id="dev-state">Checking…</p>
+            <p class="muted" id="dev-state-sub"></p>
+          </div>
+        </div>
+        <div class="device-bezel device-bezel-sm">
+          <canvas class="oled" id="device-oled" aria-label="Robot face"></canvas>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <article class="card">
+          <header class="card-head"><h2>Details</h2><span class="muted small" id="dev-owner-note"></span></header>
+          <dl class="details" id="dev-details"></dl>
+        </article>
+
+        <div class="stack">
+          <article class="card owner-only" hidden>
+            <header class="card-head"><h2>Remote emotion</h2><span class="muted small">owner</span></header>
+            <p class="muted small">Shows an emotion on the OLED, exactly like an AI reply would. Touching the robot still takes priority.</p>
+            <div class="emotion-buttons" id="remote-emotions"></div>
+            <p class="small" id="remote-result" aria-live="polite"></p>
+          </article>
+
+          <article class="card owner-only" hidden>
+            <header class="card-head"><h2>Reported errors</h2></header>
+            <ul class="activity" id="dev-errors"><li class="muted">No errors reported.</li></ul>
+          </article>
+
+          <article class="card">
+            <header class="card-head"><h2>How online/offline works</h2></header>
+            <ul class="plain">
+              <li>The robot connects <strong>out</strong> to the server over a secure WebSocket, so no ports are opened on the home network.</li>
+              <li>It authenticates with its device token, then sends a heartbeat every <span class="js-hb-interval">10</span> s.</li>
+              <li>No heartbeat for <span class="js-offline-after">30</span> s means <strong>offline</strong>.</li>
+              <li>If Wi-Fi or the server drops, the robot retries with growing waits (2 s → 60 s) and registers again automatically.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= EMOTION MONITOR ================= -->
+    <section class="page" data-page="emotions" aria-labelledby="emo-title" hidden>
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Emotion Monitor</p>
+          <h1 id="emo-title">What Cyber Buddy feels right now</h1>
+        </div>
+        <p class="muted">A pixel-for-pixel copy of the robot's faces. The face shown is the one the robot reports.</p>
+      </div>
+
+      <div class="grid-2 emo-top">
+        <article class="card">
+          <div class="device-bezel">
+            <canvas class="oled" id="emo-oled" aria-label="Current face"></canvas>
+          </div>
+          <p class="center"><span class="state-label state-label-lg" id="emo-current">—</span></p>
+          <p class="muted center small" id="emo-current-sub"></p>
+        </article>
+
+        <article class="card">
+          <header class="card-head"><h2>Which face wins?</h2></header>
+          <p class="muted small">The firmware's expression controller picks one face, in this order:</p>
+          <ol class="priority" id="emo-priority">
+            <li data-layer="touch"><strong>Touch</strong><span>Happy · Sad · Angry pads react instantly</span></li>
+            <li data-layer="sleep"><strong>Sleep</strong><span>after 60 s without interaction</span></li>
+            <li data-layer="thinking"><strong>Thinking</strong><span>while waiting for the AI</span></li>
+            <li data-layer="chat"><strong>AI emotion</strong><span>from the last reply, for 8 s</span></li>
+            <li data-layer="idle"><strong>Idle</strong><span>blinks and looks around</span></li>
+          </ol>
+        </article>
+      </div>
+
+      <h2 class="section-title">All expressions</h2>
+      <div class="emo-gallery" id="emo-gallery"></div>
+    </section>
+
+    <!-- ================= HARDWARE ================= -->
+    <section class="page" data-page="hardware" aria-labelledby="hw-title" hidden>
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Hardware &amp; Connections</p>
+          <h1 id="hw-title">Inside Cyber Buddy</h1>
+        </div>
+        <p class="muted">Pin numbers come from the firmware's <code>include/config.h</code>, which is the source of truth.</p>
+      </div>
+
+      <div class="components">
+        <article class="component">
+          <svg viewBox="0 0 120 80" class="component-art" aria-hidden="true">
+            <rect x="20" y="6" width="80" height="68" rx="6" fill="#1b1916" stroke="#cc5500" stroke-width="2"/>
+            <rect x="34" y="18" width="52" height="34" rx="3" fill="#2a2622"/>
+            <text x="60" y="40" text-anchor="middle" font-family="monospace" font-size="9" fill="#f3ebdd">ESP32</text>
+            <g fill="#f3ebdd" opacity=".7">
+              <rect x="14" y="12" width="6" height="3"/><rect x="14" y="22" width="6" height="3"/><rect x="14" y="32" width="6" height="3"/><rect x="14" y="42" width="6" height="3"/><rect x="14" y="52" width="6" height="3"/><rect x="14" y="62" width="6" height="3"/>
+              <rect x="100" y="12" width="6" height="3"/><rect x="100" y="22" width="6" height="3"/><rect x="100" y="32" width="6" height="3"/><rect x="100" y="42" width="6" height="3"/><rect x="100" y="52" width="6" height="3"/><rect x="100" y="62" width="6" height="3"/>
+            </g>
+          </svg>
+          <h3>ESP32 DevKit V1</h3>
+          <p class="muted small">38-pin board, dual-core 240 MHz, Wi-Fi. Runs the face animations on one core and the network on the other.</p>
+        </article>
+
+        <article class="component">
+          <svg viewBox="0 0 120 80" class="component-art" aria-hidden="true">
+            <rect x="14" y="10" width="92" height="60" rx="5" fill="#1b1916" stroke="#cc5500" stroke-width="2"/>
+            <rect x="22" y="20" width="76" height="40" rx="2" fill="#0e0d0c"/>
+            <rect x="32" y="28" width="22" height="18" rx="3" fill="#f3ebdd"/><rect x="66" y="28" width="22" height="18" rx="3" fill="#f3ebdd"/>
+          </svg>
+          <h3>0.96" OLED · SSD1306</h3>
+          <p class="muted small">128×64 pixels, I²C address <code>0x3C</code>. Shows all 11 faces.</p>
+        </article>
+
+        <article class="component">
+          <svg viewBox="0 0 120 80" class="component-art" aria-hidden="true">
+            <rect x="30" y="22" width="60" height="38" rx="4" fill="#1b1916" stroke="#cc5500" stroke-width="2"/>
+            <rect x="22" y="34" width="76" height="8" rx="2" fill="#2a2622"/>
+            <circle cx="46" cy="22" r="10" fill="#2a2622" stroke="#cc5500" stroke-width="2"/>
+            <rect x="44" y="6" width="34" height="6" rx="3" fill="#f3ebdd"/>
+          </svg>
+          <h3>MG90 servo</h3>
+          <p class="muted small">Turns the head left and right (60°–120°) when Cyber Buddy looks around.</p>
+        </article>
+
+        <article class="component">
+          <svg viewBox="0 0 120 80" class="component-art" aria-hidden="true">
+            <circle cx="30" cy="40" r="16" fill="none" stroke="#cc5500" stroke-width="3"/>
+            <circle cx="60" cy="40" r="16" fill="none" stroke="#e8742a" stroke-width="3"/>
+            <circle cx="90" cy="40" r="16" fill="none" stroke="#f3ebdd" stroke-width="3"/>
+            <circle cx="30" cy="40" r="5" fill="#cc5500"/><circle cx="60" cy="40" r="5" fill="#e8742a"/><circle cx="90" cy="40" r="5" fill="#f3ebdd"/>
+          </svg>
+          <h3>3 capacitive touch pads</h3>
+          <p class="muted small">Use the ESP32's built-in touch sensing (<code>touchRead</code>). Calibrated automatically at power-on.</p>
+        </article>
+      </div>
+
+      <article class="card">
+        <header class="card-head"><h2>Wiring diagram</h2><span class="muted small">from config.h</span></header>
+        <div class="wiring">
+          <svg viewBox="0 0 900 470" role="img" aria-labelledby="wiring-title wiring-desc">
+            <title id="wiring-title">Cyber Buddy wiring diagram</title>
+            <desc id="wiring-desc">ESP32 connected to the OLED on GPIO 21 and 22, the servo on GPIO 18, and touch pads on GPIO 12, 13 and 4.</desc>
+
+            <rect x="320" y="40" width="260" height="390" rx="14" fill="#171513" stroke="#cc5500" stroke-width="2.5"/>
+            <text x="450" y="76" text-anchor="middle" class="svg-title">ESP32 DevKit V1</text>
+            <text x="450" y="96" text-anchor="middle" class="svg-sub">38-pin</text>
+            <g class="svg-pin">
+              <text x="334" y="150">GPIO 21 · SDA</text>
+              <text x="334" y="180">GPIO 22 · SCL</text>
+              <text x="334" y="210">3V3</text>
+              <text x="334" y="240">GND</text>
+              <text x="566" y="150" text-anchor="end">GPIO 18 · servo</text>
+              <text x="566" y="180" text-anchor="end">5V / VIN</text>
+              <text x="566" y="210" text-anchor="end">GND</text>
+              <text x="566" y="300" text-anchor="end">GPIO 12 · T5</text>
+              <text x="566" y="340" text-anchor="end">GPIO 13 · T4</text>
+              <text x="566" y="380" text-anchor="end">GPIO 4 · T0</text>
+            </g>
+
+            <rect x="40" y="66" width="200" height="194" rx="10" fill="#171513" stroke="#f3ebdd" stroke-width="2"/>
+            <text x="140" y="96" text-anchor="middle" class="svg-title">OLED SSD1306</text>
+            <text x="140" y="116" text-anchor="middle" class="svg-sub">I²C · 0x3C</text>
+            <g class="svg-pin"><text x="228" y="150" text-anchor="end">SDA</text><text x="228" y="180" text-anchor="end">SCL</text><text x="228" y="210" text-anchor="end">VCC</text><text x="228" y="240" text-anchor="end">GND</text></g>
+            <path d="M240 146 H320" class="wire wire-data"/>
+            <path d="M240 176 H320" class="wire wire-data"/>
+            <path d="M240 206 H320" class="wire wire-power"/>
+            <path d="M240 236 H320" class="wire wire-gnd"/>
+
+            <rect x="660" y="66" width="200" height="164" rx="10" fill="#171513" stroke="#f3ebdd" stroke-width="2"/>
+            <text x="760" y="96" text-anchor="middle" class="svg-title">MG90 servo</text>
+            <text x="760" y="116" text-anchor="middle" class="svg-sub">head movement</text>
+            <g class="svg-pin"><text x="672" y="150">Signal</text><text x="672" y="180">V+ (5 V)</text><text x="672" y="210">GND</text></g>
+            <path d="M580 146 H660" class="wire wire-data"/>
+            <path d="M580 176 H660" class="wire wire-power"/>
+            <path d="M580 206 H660" class="wire wire-gnd"/>
+
+            <circle cx="700" cy="296" r="18" fill="none" stroke="#cc5500" stroke-width="3"/><text x="730" y="301" class="svg-pin-label">Happy pad</text>
+            <circle cx="700" cy="336" r="18" fill="none" stroke="#e8742a" stroke-width="3"/><text x="730" y="341" class="svg-pin-label">Sad pad</text>
+            <circle cx="700" cy="376" r="18" fill="none" stroke="#f3ebdd" stroke-width="3"/><text x="730" y="381" class="svg-pin-label">Angry pad</text>
+            <path d="M580 296 H682" class="wire wire-touch"/>
+            <path d="M580 336 H682" class="wire wire-touch"/>
+            <path d="M580 376 H682" class="wire wire-touch"/>
+
+            <g class="svg-legend" transform="translate(40 330)">
+              <path d="M0 6 H30" class="wire wire-data"/><text x="40" y="10">signal / data</text>
+              <path d="M0 32 H30" class="wire wire-power"/><text x="40" y="36">power</text>
+              <path d="M0 58 H30" class="wire wire-gnd"/><text x="40" y="62">ground (shared)</text>
+              <path d="M0 84 H30" class="wire wire-touch"/><text x="40" y="88">touch sense wire</text>
+            </g>
+          </svg>
+        </div>
+      </article>
+
+      <div class="grid-2">
+        <article class="card">
+          <header class="card-head"><h2>Pin map</h2></header>
+          <div class="table-wrap">
+            <table class="pins">
+              <thead><tr><th>Component</th><th>Pin</th><th>ESP32</th><th>In firmware</th></tr></thead>
+              <tbody>
+                <tr><td>OLED</td><td>SDA</td><td>GPIO 21</td><td><code>OLED_SDA</code></td></tr>
+                <tr><td>OLED</td><td>SCL</td><td>GPIO 22</td><td><code>OLED_SCL</code></td></tr>
+                <tr><td>OLED</td><td>I²C address</td><td>0x3C</td><td><code>display.begin()</code></td></tr>
+                <tr><td>OLED</td><td>VCC / GND</td><td>3V3 / GND <span class="tag">verify</span></td><td>not in firmware</td></tr>
+                <tr><td>Servo</td><td>Signal</td><td>GPIO 18</td><td><code>SERVO_PIN</code></td></tr>
+                <tr><td>Servo</td><td>V+ / GND</td><td>5V (VIN) / GND</td><td>not in firmware</td></tr>
+                <tr><td>Happy pad</td><td>Touch T5</td><td>GPIO 12</td><td><code>HAPPY_TOUCH_PIN</code></td></tr>
+                <tr><td>Sad pad</td><td>Touch T4</td><td>GPIO 13</td><td><code>SAD_TOUCH_PIN</code></td></tr>
+                <tr><td>Angry pad</td><td>Touch T0</td><td>GPIO 4</td><td><code>ANGRY_TOUCH_PIN</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="muted small">Power wiring isn't defined in code. The OLED's VCC is shown as 3V3, the usual choice for these modules: check it against your build.</p>
+        </article>
+
+        <article class="card">
+          <header class="card-head"><h2>Power &amp; safety</h2></header>
+          <ul class="plain notes">
+            <li><strong>Servo power.</strong> The servo currently runs from the ESP32's 5V pin. Wi-Fi bursts plus a moving servo can dip the voltage and reset the board (<em>brownout</em>). A separate 5&nbsp;V supply for the servo, with its ground joined to the ESP32's ground, is the robust fix. Wi-Fi transmit power is lowered in firmware to reduce the risk.</li>
+            <li><strong>GPIO 12 is a boot pin.</strong> A bare touch pad is fine, but nothing that pulls it HIGH during power-on, or the board won't start.</li>
+            <li><strong>Keep it off metal.</strong> A bare board touching a metal surface can short pins (this happened once and blanked the OLED). Use a non-conductive base or standoffs.</li>
+            <li><strong>Don't touch the pads at power-on.</strong> The firmware measures each pad's untouched level during start-up.</li>
+            <li><strong>USB power is enough</strong> for the board and OLED; budget extra for the servo and future audio.</li>
+          </ul>
+        </article>
+      </div>
+
+      <article class="card">
+        <header class="card-head"><h2>Photos</h2></header>
+        <div class="photos">
+          <figure class="photo-slot"><div class="photo-placeholder">Add <code>assets/photos/front.jpg</code></div><figcaption>Cyber Buddy, front</figcaption></figure>
+          <figure class="photo-slot"><div class="photo-placeholder">Add <code>assets/photos/wiring.jpg</code></div><figcaption>Wiring close-up</figcaption></figure>
+          <figure class="photo-slot"><div class="photo-placeholder">Add <code>assets/photos/oled.jpg</code></div><figcaption>OLED face</figcaption></figure>
+        </div>
+      </article>
+
+      <article class="card">
+        <header class="card-head"><h2>Future expansion</h2><span class="tag">planned, not built yet</span></header>
+        <div class="future">
+          <div><h3>Microphone</h3><p class="muted small">An I²S microphone (e.g. INMP441) for voice input, sent to the server for speech-to-text.</p></div>
+          <div><h3>Speaker + amplifier</h3><p class="muted small">An I²S amplifier (e.g. MAX98357A) so replies can be spoken with text-to-speech.</p></div>
+          <div><h3>More sensors</h3><p class="muted small">The server protocol already accepts new status fields, so new sensors can report to this dashboard.</p></div>
+        </div>
+      </article>
+    </section>
+
+    <!-- ================= ABOUT ================= -->
+    <section class="page" data-page="about" aria-labelledby="about-title" hidden>
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">About</p>
+          <h1 id="about-title">One companion, two interfaces</h1>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <article class="card">
+          <header class="card-head"><h2>The project</h2></header>
+          <p>Cyber Buddy is an AI-powered desktop robot built on an ESP32. The robot handles everything physical: its animated OLED face, touch reactions and head movement. An online server handles the AI.</p>
+          <p>The website and the robot are two windows into the same companion: chat here and the robot's face changes; touch the robot and this dashboard updates.</p>
+          <p class="muted small">Built as a BSCS final-year portfolio project.</p>
+        </article>
+
+        <article class="card">
+          <header class="card-head"><h2>Architecture</h2></header>
+          <div class="arch">
+            <div class="arch-node">Website<small>this dashboard</small></div>
+            <div class="arch-link">HTTPS + WebSocket</div>
+            <div class="arch-node arch-core">Cyber Buddy server<small>FastAPI · auth · live hub</small></div>
+            <div class="arch-split">
+              <div><div class="arch-link">secure WebSocket<br><small>robot dials out</small></div><div class="arch-node">ESP32 robot<small>OLED · touch · servo</small></div></div>
+              <div><div class="arch-link">HTTPS</div><div class="arch-node">AI model<small>OpenRouter</small></div></div>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <div class="grid-3">
+        <article class="card"><h3>Firmware</h3><p class="muted small">C++ · Arduino framework · PlatformIO · FreeRTOS tasks · Adafruit GFX/SSD1306 · ESP32Servo · ArduinoJson · WebSockets</p></article>
+        <article class="card"><h3>Server</h3><p class="muted small">Python · FastAPI · WebSockets · OpenRouter via the OpenAI SDK · signed owner sessions · rate limiting</p></article>
+        <article class="card"><h3>Website</h3><p class="muted small">HTML · CSS · JavaScript modules, no framework · a canvas port of the firmware's face renderer</p></article>
+      </div>
+
+      <article class="card">
+        <header class="card-head"><h2>Roadmap</h2></header>
+        <ul class="roadmap">
+          <li class="done">OLED faces, touch moods, servo head</li>
+          <li class="done">AI replies with emotions</li>
+          <li class="done">Online server, live dashboard, website chat</li>
+          <li>Voice input (microphone + speech-to-text)</li>
+          <li>Voice output (speaker + text-to-speech)</li>
+          <li>Several robots on one dashboard</li>
+        </ul>
+      </article>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Cyber Buddy · ESP32 AI robot</span>
+    <span class="muted small" id="footer-version"></span>
+  </footer>
+
+  <!-- ================= LOGIN DIALOG ================= -->
+  <dialog class="dialog" id="login-dialog" aria-labelledby="login-title">
+    <form method="dialog" class="dialog-body" id="login-form">
+      <h2 id="login-title">Owner login</h2>
+      <p class="muted small">Unlocks chat and robot controls on this device for 7 days.</p>
+      <label for="login-password">Password</label>
+      <input type="password" id="login-password" autocomplete="current-password" required maxlength="200">
+      <p class="error-text small" id="login-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" type="button" id="login-cancel">Cancel</button>
+        <button class="btn btn-primary" type="submit" id="login-submit">Log in</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

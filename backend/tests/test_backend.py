@@ -1,0 +1,321 @@
+"""Backend tests. Run from backend/:   python -m pytest -q
+
+They use a simulated ESP32 (a WebSocket client) and a fake AI, so no API key,
+network or hardware is needed.
+"""
+
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from app.ai import AIError, AIResult, parse_ai_content
+from app.config import Settings
+from app.main import create_app
+
+PASSWORD = "test-owner-password"
+DEVICE_TOKEN = "test-device-token"
+
+
+def make_settings(**overrides) -> Settings:
+    settings = Settings(
+        openrouter_api_key="test-key",
+        owner_password=PASSWORD,
+        session_secret="test-session-secret",
+        device_token=DEVICE_TOKEN,
+        device_id="cyber-buddy-01",
+        heartbeat_interval_s=10,
+        device_offline_after_s=30,
+        chat_rate_per_min=100,
+        login_rate_per_min=100,
+    )
+    for key, value in overrides.items():
+        setattr(settings, key, value)
+    return settings
+
+
+class FakeAI:
+    def __init__(self, reply="Hello! Nice to meet you.", emotion="HAPPY", fail=False):
+        self.reply, self.emotion, self.fail = reply, emotion, fail
+        self.calls = []
+
+    async def ask(self, message):
+        self.calls.append(message)
+        if self.fail:
+            raise AIError("The AI model did not answer in time. Please try again.")
+        return AIResult(self.reply, self.emotion)
+
+
+@pytest.fixture
+def make_client():
+    clients = []
+
+    def _make(**overrides):
+        app = create_app(make_settings(**overrides))
+        app.state.ai = FakeAI()
+        client = TestClient(app)
+        client.__enter__()          # runs startup (heartbeat watchdog)
+        client.open_sockets = []    # simulated ESP32 connections, closed at the end
+        clients.append(client)
+        return client
+
+    yield _make
+    for client in clients:
+        for ws in reversed(client.open_sockets):
+            try:
+                ws.__exit__(None, None, None)
+            except Exception:
+                pass
+        client.__exit__(None, None, None)
+
+
+def login(client) -> dict:
+    token = client.post("/api/auth/login", json={"password": PASSWORD}).json()["token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def connect_device(client, token=DEVICE_TOKEN, device_id="cyber-buddy-01"):
+    ws = client.websocket_connect("/ws/device")
+    sock = ws.__enter__()
+    client.open_sockets.append(ws)
+    sock.send_json({"type": "hello", "device_id": device_id, "token": token, "firmware": "test-1.0"})
+    return ws, sock
+
+
+def heartbeat(sock, **fields):
+    data = {"type": "heartbeat", "uptime_s": 42, "rssi": -50, "ssid": "ESP_TEST",
+            "ip": "10.0.0.5", "mood": "IDLE", "expression": "IDLE",
+            "chat_emotion": "NEUTRAL", "thinking": False, "last_interaction_s": 3}
+    data.update(fields)
+    sock.send_json(data)
+
+
+def wait_for(predicate, timeout=3.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+# ---------------- AI parsing (same rules as the firmware's local server) ----------------
+
+def test_parse_plain_json():
+    result = parse_ai_content('{"reply": "Hi!", "emotion": "EXCITED"}')
+    assert (result.reply, result.emotion) == ("Hi!", "EXCITED")
+
+
+def test_parse_code_fence_and_unknown_emotion():
+    result = parse_ai_content('```json\n{"reply": "Hmm", "emotion": "BORED"}\n```')
+    assert (result.reply, result.emotion) == ("Hmm", "NEUTRAL")
+
+
+@pytest.mark.parametrize("content", [None, "", "not json", '{"emotion": "HAPPY"}', "[1, 2]"])
+def test_parse_rejects_bad_answers(content):
+    with pytest.raises(AIError):
+        parse_ai_content(content)
+
+
+# ---------------- public API ----------------
+
+def test_health_and_security_headers(make_client):
+    client = make_client()
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "online"
+    assert "default-src 'self'" in response.headers["content-security-policy"]
+
+
+def test_status_is_offline_without_device(make_client):
+    device = make_client().get("/api/status").json()["device"]
+    assert device["online"] is False
+    assert device["has_reported"] is False
+
+
+def test_frontend_is_served(make_client):
+    response = make_client().get("/")
+    assert response.status_code == 200
+    assert "Cyber Buddy" in response.text
+
+
+# ---------------- owner login ----------------
+
+def test_login(make_client):
+    client = make_client()
+    assert client.post("/api/auth/login", json={"password": "wrong"}).status_code == 401
+    headers = login(client)
+    assert client.get("/api/auth/session", headers=headers).json() == {"owner": True}
+    assert client.get("/api/auth/session").json() == {"owner": False}
+
+
+def test_tampered_token_is_rejected(make_client):
+    client = make_client()
+    headers = login(client)
+    headers["Authorization"] = headers["Authorization"][:-2] + "xx"
+    assert client.get("/api/auth/session", headers=headers).json() == {"owner": False}
+
+
+def test_login_rate_limit(make_client):
+    client = make_client(login_rate_per_min=3)
+    codes = [client.post("/api/auth/login", json={"password": "x"}).status_code for _ in range(4)]
+    assert codes[-1] == 429
+
+
+# ---------------- chat ----------------
+
+def test_chat_requires_login(make_client):
+    assert make_client().post("/api/chat", json={"message": "hi"}).status_code == 401
+
+
+def test_chat_returns_reply_and_emotion(make_client):
+    client = make_client()
+    response = client.post("/api/chat", json={"message": "Hello Cyber Buddy!"}, headers=login(client))
+    body = response.json()
+    assert response.status_code == 200
+    assert body["ai"]["text"] == "Hello! Nice to meet you."
+    assert body["ai"]["emotion"] == "HAPPY"
+    assert body["delivered_to_device"] is False          # no ESP32 connected
+    history = client.get("/api/history", headers=login(client)).json()["entries"]
+    assert [e["role"] for e in history] == ["user", "ai"]
+
+
+def test_chat_validation_and_ai_failure(make_client):
+    client = make_client()
+    headers = login(client)
+    assert client.post("/api/chat", json={"message": ""}, headers=headers).status_code == 422
+    assert client.post("/api/chat", json={"message": "x" * 501}, headers=headers).status_code == 422
+    client.app.state.ai = FakeAI(fail=True)
+    assert client.post("/api/chat", json={"message": "hi"}, headers=headers).status_code == 502
+
+
+def test_chat_rate_limit(make_client):
+    client = make_client(chat_rate_per_min=2)
+    headers = login(client)
+    codes = [client.post("/api/chat", json={"message": "hi"}, headers=headers).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+
+
+def test_clear_history(make_client):
+    client = make_client()
+    headers = login(client)
+    client.post("/api/chat", json={"message": "hi"}, headers=headers)
+    assert client.delete("/api/history", headers=headers).status_code == 200
+    assert client.get("/api/history", headers=headers).json()["entries"] == []
+
+
+# ---------------- ESP32 connection ----------------
+
+def test_device_wrong_token_is_rejected(make_client):
+    client = make_client()
+    ws, sock = connect_device(client, token="wrong")
+    rejected = sock.receive_json()
+    assert rejected["type"] == "rejected" and rejected["code"] == 4401
+    with pytest.raises(WebSocketDisconnect) as closed:
+        sock.receive_json()
+    assert closed.value.code == 4401
+    assert client.get("/api/status").json()["device"]["online"] is False
+
+
+def test_device_unknown_id_is_rejected(make_client):
+    ws, sock = connect_device(make_client(), device_id="someone-else")
+    assert sock.receive_json()["code"] == 4403
+    with pytest.raises(WebSocketDisconnect) as closed:
+        sock.receive_json()
+    assert closed.value.code == 4403
+
+
+def test_device_comes_online_and_reports(make_client):
+    client = make_client()
+    ws, sock = connect_device(client)
+    assert sock.receive_json()["type"] == "welcome"
+    heartbeat(sock, mood="HAPPY", expression="HAPPY")
+    assert wait_for(lambda: client.get("/api/status").json()["device"]["report"].get("mood") == "HAPPY")
+
+    public = client.get("/api/status").json()["device"]
+    assert public["online"] is True
+    assert public["firmware"] == "test-1.0"
+    assert "ip" not in public["report"] and "ssid" not in public["report"]   # private
+
+    owner = client.get("/api/status", headers=login(client)).json()["device"]
+    assert owner["report"]["ip"] == "10.0.0.5"
+    client.open_sockets.remove(ws)
+    ws.__exit__(None, None, None)
+    assert wait_for(lambda: client.get("/api/status").json()["device"]["online"] is False)
+
+
+def test_device_goes_offline_when_heartbeats_stop(make_client):
+    client = make_client(device_offline_after_s=1)
+    ws, sock = connect_device(client)
+    sock.receive_json()
+    heartbeat(sock)
+    assert wait_for(lambda: client.get("/api/status").json()["device"]["online"] is True)
+    # No more heartbeats: the watchdog must report OFFLINE (it checks every 2 s).
+    assert wait_for(lambda: client.get("/api/status").json()["device"]["online"] is False, timeout=5)
+
+
+def test_device_reconnect_re_registers(make_client):
+    client = make_client()
+    ws1, sock1 = connect_device(client)
+    sock1.receive_json()
+    ws2, sock2 = connect_device(client)               # e.g. after a Wi-Fi drop
+    assert sock2.receive_json()["type"] == "welcome"
+    heartbeat(sock2)
+    assert wait_for(lambda: client.get("/api/status").json()["device"]["online"] is True)
+    assert client.get("/api/status", headers=login(client)).json()["device"]["connections"] == 2
+
+
+def test_web_chat_reaches_device(make_client):
+    client = make_client()
+    ws, sock = connect_device(client)
+    sock.receive_json()
+    heartbeat(sock)
+    response = client.post("/api/chat", json={"message": "Hello Cyber Buddy!"}, headers=login(client))
+    assert response.json()["delivered_to_device"] is True
+    assert sock.receive_json() == {"type": "thinking", "source": "web"}
+    assert sock.receive_json() == {"type": "chat_result", "reply": "Hello! Nice to meet you.",
+                                   "emotion": "HAPPY", "source": "web"}
+
+
+def test_device_chat_from_serial_monitor(make_client):
+    client = make_client()
+    ws, sock = connect_device(client)
+    sock.receive_json()
+    sock.send_json({"type": "chat", "message": "hi from the serial monitor"})
+    reply = sock.receive_json()
+    assert reply["type"] == "chat_result" and reply["source"] == "device"
+    history = client.get("/api/history", headers=login(client)).json()["entries"]
+    assert history[0]["text"] == "hi from the serial monitor" and history[0]["source"] == "device"
+
+
+def test_set_emotion_command(make_client):
+    client = make_client()
+    headers = login(client)
+    body = {"command": "set_emotion", "emotion": "SURPRISED"}
+    assert client.post("/api/device/command", json=body, headers=headers).status_code == 409   # offline
+    ws, sock = connect_device(client)
+    sock.receive_json()
+    heartbeat(sock)
+    assert client.post("/api/device/command", json=body, headers=headers).status_code == 200
+    assert sock.receive_json() == {"type": "set_emotion", "emotion": "SURPRISED"}
+    bad = {"command": "set_emotion", "emotion": "SLEEPY"}
+    assert client.post("/api/device/command", json=bad, headers=headers).status_code == 422
+
+
+# ---------------- live website updates ----------------
+
+def test_live_socket_public_and_owner(make_client):
+    client = make_client()
+    with client.websocket_connect("/ws/live") as live:
+        first = live.receive_json()
+        assert first["type"] == "status" and first["status"]["device"]["online"] is False
+
+        live.send_json({"type": "auth", "token": "nonsense"})
+        assert live.receive_json()["type"] == "auth_failed"
+
+        token = login(client)["Authorization"].split(" ", 1)[1]
+        live.send_json({"type": "auth", "token": token})
+        assert live.receive_json()["type"] == "auth_ok"
+        assert live.receive_json()["type"] == "status"
+        assert live.receive_json()["type"] == "history"

@@ -1,0 +1,336 @@
+"""Cyber Buddy Web backend: website API, live updates and the ESP32 connection.
+
+Run locally:   python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+API docs:      http://localhost:8000/docs   (and docs/API.md)
+"""
+
+import asyncio
+import json
+import logging
+from contextlib import asynccontextmanager
+from typing import Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .ai import AIClient, AIError
+from .chat import run_chat
+from .config import APP_VERSION, Settings
+from .emotions import EMOTIONS, normalize_emotion
+from .hub import Hub, Viewer
+from .security import (RateLimiter, client_ip, create_session_token, is_owner,
+                       require_owner, safe_equals, verify_session_token)
+
+log = logging.getLogger("cyberbuddy")
+
+MAX_MESSAGE_LENGTH = 500          # same limit as the firmware and local server
+MAX_WS_FRAME = 4096               # bytes; ESP32 and browsers never need more
+
+
+# ---------------- request bodies ----------------
+
+class LoginRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=MAX_MESSAGE_LENGTH)
+
+
+class CommandRequest(BaseModel):
+    command: Literal["set_emotion"]
+    emotion: str = Field(min_length=1, max_length=20)
+
+
+# ---------------- app factory ----------------
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings.from_env()
+    logging.basicConfig(
+        level=getattr(logging, settings.log_level, logging.INFO),
+        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        missing = settings.missing_secrets()
+        if missing:
+            log.warning("Not configured: %s (see .env.example)", ", ".join(missing))
+        app.state.hub.start()
+        log.info("Cyber Buddy Web %s is running. Waiting for the ESP32 (device id %s).",
+                 APP_VERSION, settings.device_id)
+        yield
+        await app.state.hub.stop()
+
+    app = FastAPI(
+        title="Cyber Buddy Web API",
+        version=APP_VERSION,
+        description="Website API, live updates and ESP32 connection for Cyber Buddy. "
+                    "See docs/API.md for the WebSocket protocols.",
+        lifespan=lifespan,
+    )
+    app.state.settings = settings
+    app.state.hub = Hub(settings)
+    app.state.ai = AIClient(settings)
+    app.state.chat_limiter = RateLimiter(settings.chat_rate_per_min)
+    app.state.device_chat_limiter = RateLimiter(settings.device_chat_rate_per_min)
+    app.state.login_limiter = RateLimiter(settings.login_rate_per_min)
+
+    if settings.allowed_origins:
+        # Only needed when the frontend is hosted on a different domain.
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.allowed_origins,
+            allow_methods=["GET", "POST", "DELETE"],
+            allow_headers=["Authorization", "Content-Type"],
+        )
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["X-Frame-Options"] = "DENY"
+        if not request.url.path.startswith(("/docs", "/redoc", "/openapi.json")):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; "
+                "style-src 'self' https://fonts.googleapis.com; "
+                "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; "
+                "connect-src 'self' ws: wss:; frame-ancestors 'none'; "
+                "base-uri 'self'; form-action 'self'"
+            )
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    _add_http_routes(app)
+    _add_websocket_routes(app)
+
+    if settings.frontend_dir.is_dir():
+        app.mount("/", StaticFiles(directory=settings.frontend_dir, html=True), name="frontend")
+    else:
+        log.info("No frontend folder at %s; serving the API only.", settings.frontend_dir)
+
+    return app
+
+
+# ---------------- HTTP API ----------------
+
+def _add_http_routes(app: FastAPI) -> None:
+
+    @app.get("/api/health", tags=["status"])
+    async def health():
+        """For uptime checks and the ESP32's keep-awake ping. Always public."""
+        return {"status": "online", "version": APP_VERSION}
+
+    @app.get("/api/status", tags=["status"])
+    async def status(request: Request):
+        """Live server + device status. The owner also sees IP, Wi-Fi name and errors."""
+        return request.app.state.hub.status(owner=is_owner(request))
+
+    @app.get("/api/emotions", tags=["status"])
+    async def emotions():
+        return {"emotions": EMOTIONS}
+
+    @app.post("/api/auth/login", tags=["auth"])
+    async def login(body: LoginRequest, request: Request):
+        settings: Settings = request.app.state.settings
+        if not request.app.state.login_limiter.allow(client_ip(request)):
+            raise HTTPException(429, "Too many login attempts. Wait a minute and try again.")
+        if not settings.owner_password or not settings.session_secret:
+            raise HTTPException(503, "Owner login is not configured on the server.")
+        if not safe_equals(body.password, settings.owner_password):
+            log.warning("Failed owner login from %s", client_ip(request))
+            await asyncio.sleep(0.5)
+            raise HTTPException(401, "Wrong password.")
+        token, expires_at = create_session_token(settings)
+        log.info("Owner logged in")
+        return {"token": token, "expires_at": expires_at}
+
+    @app.get("/api/auth/session", tags=["auth"])
+    async def session(request: Request):
+        return {"owner": is_owner(request)}
+
+    @app.post("/api/chat", tags=["chat"], dependencies=[Depends(require_owner)])
+    async def chat(body: ChatRequest, request: Request):
+        """Sends a message to Cyber Buddy. The reply's emotion also goes to the ESP32."""
+        if not request.app.state.chat_limiter.allow(client_ip(request)):
+            raise HTTPException(429, "Slow down a little: too many messages this minute.")
+        message = body.message.strip()
+        if not message:
+            raise HTTPException(422, "Message is empty.")
+        try:
+            return await run_chat(request.app.state.hub, request.app.state.ai, message, "web")
+        except AIError as error:
+            raise HTTPException(502, str(error))
+
+    @app.get("/api/history", tags=["chat"], dependencies=[Depends(require_owner)])
+    async def history(request: Request):
+        return {"entries": list(request.app.state.hub.history)}
+
+    @app.delete("/api/history", tags=["chat"], dependencies=[Depends(require_owner)])
+    async def clear_history(request: Request):
+        hub: Hub = request.app.state.hub
+        hub.clear_history()
+        await hub.broadcast({"type": "history_cleared"}, owner_only=True)
+        return {"cleared": True}
+
+    @app.post("/api/device/command", tags=["device"], dependencies=[Depends(require_owner)])
+    async def device_command(body: CommandRequest, request: Request):
+        """Supported command: set_emotion (shows an emotion on the OLED, like an AI reply)."""
+        hub: Hub = request.app.state.hub
+        emotion = normalize_emotion(body.emotion)
+        if body.emotion.strip().upper() not in EMOTIONS:
+            raise HTTPException(422, f"Unknown emotion. Use one of: {', '.join(EMOTIONS)}")
+        if not await hub.send_to_device({"type": "set_emotion", "emotion": emotion}):
+            raise HTTPException(409, "Cyber Buddy is offline.")
+        hub.add_activity(f"Owner set the emotion to {emotion.lower()}")
+        await hub.broadcast_status()
+        return {"delivered": True, "emotion": emotion}
+
+
+# ---------------- WebSockets ----------------
+
+async def _receive_json(websocket: WebSocket, timeout: float | None = None) -> dict | None:
+    """Reads one JSON object. Returns None for oversized or invalid frames."""
+    if timeout is None:
+        text = await websocket.receive_text()
+    else:
+        text = await asyncio.wait_for(websocket.receive_text(), timeout=timeout)
+    if len(text) > MAX_WS_FRAME:
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+async def _reject(websocket: WebSocket, code: int, reason: str) -> None:
+    """Tells the ESP32 why it was refused (its WebSocket library hides close codes), then closes."""
+    try:
+        await websocket.send_json({"type": "rejected", "code": code, "reason": reason})
+    except Exception:
+        pass
+    await websocket.close(code=code, reason=reason)
+
+
+def _add_websocket_routes(app: FastAPI) -> None:
+
+    @app.websocket("/ws/device")
+    async def device_socket(websocket: WebSocket):
+        """The ESP32 connects here (outgoing from the robot, so no open ports at home).
+
+        First message must be: {"type": "hello", "device_id": "...", "token": "...", "firmware": "..."}
+        """
+        settings: Settings = websocket.app.state.settings
+        hub: Hub = websocket.app.state.hub
+        await websocket.accept()
+
+        try:
+            hello = await _receive_json(websocket, timeout=10)
+        except (asyncio.TimeoutError, WebSocketDisconnect):
+            return
+        if not hello or hello.get("type") != "hello":
+            await _reject(websocket, 4400, "send hello first")
+            return
+        if not settings.device_token:
+            await _reject(websocket, 4503, "DEVICE_TOKEN is not set on the server")
+            return
+        if not safe_equals(str(hello.get("token", "")), settings.device_token):
+            log.warning("Device connection with a wrong token from %s", client_ip(websocket))
+            await asyncio.sleep(1)
+            await _reject(websocket, 4401, "wrong device token: CLOUD_DEVICE_TOKEN must equal DEVICE_TOKEN")
+            return
+        if str(hello.get("device_id", "")) != settings.device_id:
+            await _reject(websocket, 4403, "unknown device id: CLOUD_DEVICE_ID must equal DEVICE_ID")
+            return
+
+        await hub.device_connected(websocket, str(hello.get("firmware", "")))
+        await websocket.send_json({
+            "type": "welcome",
+            "device_id": settings.device_id,
+            "heartbeat_interval_s": settings.heartbeat_interval_s,
+        })
+
+        try:
+            while True:
+                msg = await _receive_json(websocket)
+                if msg is None:
+                    continue
+                kind = msg.get("type")
+                if kind in ("heartbeat", "state"):
+                    await hub.update_report(msg)
+                elif kind == "chat":
+                    hub.touch_device()
+                    await _device_chat(websocket.app, msg)
+                elif kind == "error":
+                    hub.touch_device()
+                    hub.add_device_error(msg.get("message"))
+                else:
+                    hub.touch_device()
+        except WebSocketDisconnect:
+            pass
+        finally:
+            await hub.device_disconnected(websocket)
+
+    async def _device_chat(app: FastAPI, msg: dict) -> None:
+        """A message typed in the ESP32's Serial Monitor."""
+        hub: Hub = app.state.hub
+        message = msg.get("message")
+        if not isinstance(message, str) or not message.strip() or len(message) > MAX_MESSAGE_LENGTH:
+            await hub.send_to_device({"type": "chat_error", "error": "Message must be 1-500 characters."})
+            return
+        if not app.state.device_chat_limiter.allow("device"):
+            await hub.send_to_device({"type": "chat_error", "error": "Too many messages, wait a moment."})
+            return
+
+        async def worker():
+            try:
+                await run_chat(hub, app.state.ai, message.strip(), "device")
+            except AIError:
+                pass   # already reported to the device and the website
+            except Exception:
+                log.exception("Device chat failed")
+                await hub.send_to_device({"type": "chat_error", "error": "Server error."})
+
+        # Don't block the socket while the AI thinks (heartbeats keep flowing).
+        asyncio.create_task(worker())
+
+    @app.websocket("/ws/live")
+    async def live_socket(websocket: WebSocket):
+        """Live updates for the website. Public viewers get status; the owner also gets chat.
+
+        Send {"type": "auth", "token": "<session token>"} to become the owner.
+        """
+        settings: Settings = websocket.app.state.settings
+        hub: Hub = websocket.app.state.hub
+        await websocket.accept()
+        viewer = Viewer(websocket=websocket)
+        hub.add_viewer(viewer)
+        try:
+            await websocket.send_json({"type": "status", "status": hub.status(owner=False)})
+            while True:
+                msg = await _receive_json(websocket)
+                if msg is None:
+                    continue
+                kind = msg.get("type")
+                if kind == "auth":
+                    if verify_session_token(settings, str(msg.get("token", ""))):
+                        viewer.owner = True
+                        await websocket.send_json({"type": "auth_ok"})
+                        await websocket.send_json({"type": "status", "status": hub.status(owner=True)})
+                        await websocket.send_json({"type": "history", "entries": list(hub.history)})
+                    else:
+                        await websocket.send_json({"type": "auth_failed"})
+                elif kind == "ping":
+                    await websocket.send_json({"type": "pong"})
+        except WebSocketDisconnect:
+            pass
+        finally:
+            hub.remove_viewer(viewer)
+
+
+app = create_app()

@@ -1,0 +1,26 @@
+# Render Blueprint: New > Blueprint > pick this repo.
+# Secrets marked "sync: false" are asked for in the Render dashboard; they are never stored here.
+services:
+  - type: web
+    name: cyber-buddy
+    runtime: python
+    plan: free            # change to "starter" for an always-on server (no cold starts)
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.1
+      - key: TRUST_PROXY
+        value: "true"
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: OWNER_PASSWORD
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DEVICE_TOKEN
+        sync: false
+      - key: DEVICE_ID
+        value: cyber-buddy-01
