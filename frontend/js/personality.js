@@ -7,7 +7,7 @@ export const PERSONALITY_IDS = ["NORMAL", "GF", "ROAST", "CRAZY", "KELA"];
 export const PERSONALITY_FALLBACK = {
   NORMAL: { id: "NORMAL", name: "Normal", tagline: "The friendly companion", uses_emotions: true,
             placeholder: "Message Cyber Buddy… (Enter to send, Shift+Enter for a new line)" },
-  GF:     { id: "GF", name: "GF Mode", tagline: "Your sweet, affectionate partner", uses_emotions: false,
+  GF:     { id: "GF", name: "Mehbooba Mode ❤️", tagline: "Your sweet, affectionate partner", uses_emotions: false,
             placeholder: "Say something sweet to her…" },
   ROAST:  { id: "ROAST", name: "Roast Mode", tagline: "Zero mercy, maximum burn", uses_emotions: false,
             placeholder: "Go on, give me something to roast…" },

@@ -38,3 +38,23 @@ jobs:
             node --check "$RUNNER_TEMP/check.mjs" || { echo "::error file=$file::syntax error"; exit 1; }
             echo "ok  $file"
           done
+
+  deploy:
+    name: Deploy to Render
+    # Only after every check passed, and only for pushes to main.
+    needs: [backend, frontend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      # RENDER_DEPLOY_HOOK: the service's Deploy Hook URL (Render > service > Settings),
+      # saved as a repository secret. It is a password: never commit it.
+      - name: Trigger the deploy
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::notice::RENDER_DEPLOY_HOOK is not set, skipping the deploy"
+            exit 0
+          fi
+          curl -fsS -X POST "$HOOK" > /dev/null
+          echo "Render deploy started for ${GITHUB_SHA::7}"

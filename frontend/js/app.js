@@ -312,7 +312,7 @@ function renderFaces() {
   oleds.mode.setOffline(false);
 }
 
-/** "GF Mode" for a personality face, "Happy" for an emotion. */
+/** "Mehbooba Mode ❤️" for a personality face, "Happy" for an emotion. */
 function faceLabel(expression) {
   return PERSONALITY_FACES.includes(expression) ? personalityInfo(expression).name : title(expression);
 }

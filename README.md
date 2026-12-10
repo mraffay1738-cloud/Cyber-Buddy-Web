@@ -31,7 +31,7 @@ Browser ──HTTPS / WebSocket──▶  Cyber Buddy server  ◀──secure We
 | Live robot status: online/offline from real heartbeats only | ✅ Done |
 | Emotion sync: website chat → robot's OLED, robot → dashboard | ✅ Done |
 | Owner remote emotion buttons | ✅ Done |
-| Personality modes: Normal, GF, Roast, Crazy, Kela Kha Gya 🍌 (own AI voice, own animated OLED face, own head movement) | ✅ Done |
+| Personality modes: Normal, Mehbooba ❤️, Roast, Crazy, Kela Kha Gya 🍌 (own AI voice, own animated OLED face, own head movement) | ✅ Done |
 | Robot reconnects by itself (backoff 2 s → 60 s, re-registers) | ✅ Done |
 | Automated tests (27 backend tests; browser-checked frontend) | ✅ Done |
 | ESP32 cloud mode (`cloud_link.cpp` in the firmware repo) | ✅ Builds. ⏳ Needs a test on the real robot |
@@ -81,7 +81,7 @@ backend/
     security.py   owner sessions, rate limiting
     config.py     settings from environment variables
     emotions.py   the 9 emotion names shared with the firmware
-    personalities.py  Normal / GF / Roast / Crazy / Kela Kha Gya: prompts, names, moods
+    personalities.py  Normal / Mehbooba (id GF) / Roast / Crazy / Kela Kha Gya: prompts, names, moods
   tests/          pytest suite
   .env.example    every setting, documented
 frontend/

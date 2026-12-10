@@ -34,6 +34,16 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 4. Wait for the deploy, then open `https://<your-service>.onrender.com`.
 5. Put `<your-service>.onrender.com` into the robot's `CLOUD_HOST`. See [ESP32_SETUP.md](ESP32_SETUP.md).
 
+### Deploy automatically after the tests pass
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the tests on every push. Its last job, **Deploy to Render**, starts a Render deploy, but only on `main` and only when every check passed, so a broken commit never goes live.
+
+One-time setup:
+1. In Render, open the service, then **Settings**, and copy the **Deploy Hook** URL. It works like a password.
+2. On GitHub, open the repository, then **Settings → Secrets and variables → Actions → New repository secret**. Name it `RENDER_DEPLOY_HOOK` and paste the URL.
+
+Without the secret, the job prints a notice and skips the deploy. You can still deploy by hand in Render with **Manual Deploy → Deploy latest commit**.
+
 **To move to an always-on paid instance later**, change `plan: free` to `plan: starter` in `render.yaml`, or change the plan in the dashboard. No code changes are needed.
 
 ### How the robot copes with Render Free sleeping
