@@ -31,6 +31,9 @@
   --roast: #ff5a1f;
   --crazy: #b8ff3c;
   --kela: #ffd23f;
+  --ammi: #c49bff;
+  --shayar: #8fb4ff;
+  --ustad: #3fd0b5;
   --mode: var(--orange-hi);
 }
 
@@ -38,6 +41,9 @@ body[data-personality="GF"] { --mode: var(--gf); }
 body[data-personality="ROAST"] { --mode: var(--roast); }
 body[data-personality="CRAZY"] { --mode: var(--crazy); }
 body[data-personality="KELA"] { --mode: var(--kela); }
+body[data-personality="AMMI"] { --mode: var(--ammi); }
+body[data-personality="SHAYAR"] { --mode: var(--shayar); }
+body[data-personality="USTAD"] { --mode: var(--ustad); }
 
 * { box-sizing: border-box; }
 
@@ -461,11 +467,20 @@ canvas.oled.offline { filter: grayscale(1) brightness(.7); }
 .msg[data-mode="ROAST"] .msg-bubble { border-color: color-mix(in srgb, var(--roast) 60%, transparent); }
 .msg[data-mode="CRAZY"] .msg-bubble { border-color: color-mix(in srgb, var(--crazy) 50%, transparent); }
 .msg[data-mode="KELA"] .msg-bubble { border-color: color-mix(in srgb, var(--kela) 50%, transparent); }
+.msg[data-mode="AMMI"] .msg-bubble { border-color: color-mix(in srgb, var(--ammi) 55%, transparent); }
+.msg[data-mode="SHAYAR"] .msg-bubble { border-color: color-mix(in srgb, var(--shayar) 55%, transparent); }
+.msg[data-mode="USTAD"] .msg-bubble { border-color: color-mix(in srgb, var(--ustad) 55%, transparent); }
 .msg-mode { font-weight: 600; }
 .msg[data-mode="GF"] .msg-mode { color: var(--gf); }
 .msg[data-mode="ROAST"] .msg-mode { color: var(--roast); }
 .msg[data-mode="CRAZY"] .msg-mode { color: var(--crazy); }
 .msg[data-mode="KELA"] .msg-mode { color: var(--kela); }
+.msg[data-mode="AMMI"] .msg-mode { color: var(--ammi); }
+.msg[data-mode="SHAYAR"] .msg-mode { color: var(--shayar); }
+.msg[data-mode="USTAD"] .msg-mode { color: var(--ustad); }
+.msg-mood[data-mood="CORRECT"] { color: #7fdc8a; }
+.msg-mood[data-mood="WRONG"] { color: #ff7a59; }
+.msg-mood[data-mood="TEACHING"] { color: var(--ustad); }
 .msg-mood[data-mood="NARAZ"] { color: #ff7a59; }
 .msg-mood[data-mood="MAAN_GAYA"] { color: #7fdc8a; }
 body:not([data-personality="NORMAL"]) .composer textarea:focus { border-color: var(--mode); }
@@ -479,7 +494,7 @@ body:not([data-personality="NORMAL"]) .chat-card { border-color: color-mix(in sr
 .mode-rules li { display: grid; grid-template-columns: 170px 1fr; gap: 12px; font-size: .9rem; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .mode-rules strong { color: var(--muted); font-weight: 500; font-family: var(--mono); font-size: .78rem; letter-spacing: .04em; text-transform: uppercase; padding-top: 2px; }
 
-.mode-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; }
+.mode-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .mode-card {
   --accent: var(--orange-hi);
   display: flex; flex-direction: column; gap: 12px;
@@ -491,6 +506,22 @@ body:not([data-personality="NORMAL"]) .chat-card { border-color: color-mix(in sr
 .mode-card[data-mode="ROAST"] { --accent: var(--roast); }
 .mode-card[data-mode="CRAZY"] { --accent: var(--crazy); }
 .mode-card[data-mode="KELA"] { --accent: var(--kela); }
+.mode-card[data-mode="AMMI"] { --accent: var(--ammi); }
+.mode-card[data-mode="SHAYAR"] { --accent: var(--shayar); }
+.mode-card[data-mode="USTAD"] { --accent: var(--ustad); }
+.tag-secret { display: inline-block; margin-bottom: 6px; color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+
+.mode-lock { margin-top: 20px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 20px; align-items: center; }
+.mode-lock h3 { margin: 0 0 4px; }
+.mode-lock p { margin: 0; }
+.mode-lock #unlock-result { grid-column: 1 / -1; }
+.unlock-form { display: flex; gap: 10px; }
+.unlock-form input {
+  font: inherit; color: var(--cream); background: var(--ink);
+  border: 1px solid var(--line-strong); border-radius: 12px; padding: 10px 14px; width: 200px;
+}
+.unlock-form input:focus { outline: none; border-color: var(--orange-hi); }
+.mode-unlocked { margin-top: 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .mode-card:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .mode-card.active { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent), 0 14px 40px color-mix(in srgb, var(--accent) 12%, transparent); }
 .mode-card .device-bezel { margin: 0; }
@@ -692,6 +723,8 @@ body:not([data-personality="NORMAL"]) .chat-card { border-color: color-mix(in sr
 
 @media (max-width: 520px) {
   .stats, .components, .mode-grid { grid-template-columns: minmax(0, 1fr); }
+  .mode-lock { grid-template-columns: minmax(0, 1fr); }
+  .unlock-form input { flex: 1; width: auto; min-width: 0; }
   .mode-rules li { grid-template-columns: 1fr; gap: 2px; }
   .brand span { display: none; }
   .chat-side { grid-template-columns: 1fr; }

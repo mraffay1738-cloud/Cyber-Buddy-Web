@@ -24,7 +24,7 @@ async def run_chat(hub: Hub, ai: AIClient, message: str, source: str) -> dict:
     personality = hub.personality            # fixed for this exchange, even if switched mid-reply
     context = hub.recent_context(personality)
     user_entry = hub.add_history("user", message, source, personality=personality)
-    await hub.broadcast({"type": "chat", "entry": user_entry}, owner_only=True)
+    await hub.broadcast_entry(user_entry)
     await hub.broadcast({"type": "thinking", "on": True, "source": source}, owner_only=True)
 
     if source == "web":
@@ -46,7 +46,7 @@ async def run_chat(hub: Hub, ai: AIClient, message: str, source: str) -> dict:
                                result.emotion if uses_emotions else None, personality=personality,
                                mood=result.mood)
     await hub.broadcast({"type": "thinking", "on": False}, owner_only=True)
-    await hub.broadcast({"type": "chat", "entry": ai_entry}, owner_only=True)
+    await hub.broadcast_entry(ai_entry)
 
     device_message = {
         "type": "chat_result",
@@ -62,6 +62,8 @@ async def run_chat(hub: Hub, ai: AIClient, message: str, source: str) -> dict:
     where = "website" if source == "web" else "Serial Monitor"
     if uses_emotions:
         hub.add_activity(f"Chat via {where}: AI answered with {result.emotion.lower()}")
+    elif PERSONALITIES[personality].hidden:
+        hub.add_activity(f"Chat via {where}: answered in a secret mode 🔒")
     else:
         mood = f" ({result.mood.replace('_', ' ').lower()})" if result.mood else ""
         hub.add_activity(f"Chat via {where}: answered in {PERSONALITIES[personality].name}{mood}")

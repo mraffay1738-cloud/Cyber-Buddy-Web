@@ -15,6 +15,7 @@ from app.config import Settings
 from app.main import create_app
 
 PASSWORD = "test-owner-password"
+SECRET_MODES = "test-secret-modes"
 DEVICE_TOKEN = "test-device-token"
 
 
@@ -29,6 +30,7 @@ def make_settings(**overrides) -> Settings:
         device_offline_after_s=30,
         chat_rate_per_min=100,
         login_rate_per_min=100,
+        secret_modes_password=SECRET_MODES,
     )
     for key, value in overrides.items():
         setattr(settings, key, value)
@@ -75,6 +77,12 @@ def make_client():
 def login(client) -> dict:
     token = client.post("/api/auth/login", json={"password": PASSWORD}).json()["token"]
     return {"Authorization": f"Bearer {token}"}
+
+
+def unlocked(client, headers: dict) -> dict:
+    """Owner headers plus the unlock token for the hidden personalities."""
+    token = client.post("/api/personalities/unlock", json={"password": SECRET_MODES}).json()["token"]
+    return {**headers, "X-Unlock-Token": token}
 
 
 def connect_device(client, token=DEVICE_TOKEN, device_id="cyber-buddy-01", personality=None):
@@ -341,7 +349,8 @@ def test_personality_list_is_public_and_switch_is_owner_only(make_client):
     client = make_client()
     body = client.get("/api/personalities").json()
     assert body["active"] == "NORMAL"
-    assert [p["id"] for p in body["personalities"]] == ["NORMAL", "GF", "ROAST", "CRAZY", "KELA"]
+    assert [p["id"] for p in body["personalities"]] == ["NORMAL", "ROAST", "CRAZY", "SHAYAR", "USTAD"]
+    assert body["locked"] == 3 and body["unlocked"] is False
     assert "prompt" not in body["personalities"][0]                    # prompts stay on the server
     assert client.post("/api/personality", json={"personality": "GF"}).status_code == 401
     headers = login(client)
@@ -371,6 +380,7 @@ def test_chat_uses_the_active_personality_and_its_memory(make_client):
     client = make_client()
     headers = login(client)
     client.post("/api/chat", json={"message": "normal hi"}, headers=headers)
+    headers = unlocked(client, headers)
     client.post("/api/personality", json={"personality": "GF"}, headers=headers)
     first = client.post("/api/chat", json={"message": "hi babe"}, headers=headers).json()
     client.post("/api/chat", json={"message": "miss me?"}, headers=headers)
@@ -404,6 +414,7 @@ def test_kela_mode_sends_its_mood_to_the_robot_and_remembers_longer(make_client)
     ws, sock = connect_device(client)
     sock.receive_json()
     heartbeat(sock)
+    headers = unlocked(client, headers)
     client.post("/api/personality", json={"personality": "KELA"}, headers=headers)
     assert sock.receive_json() == {"type": "set_personality", "personality": "KELA"}
     client.app.state.ai = FakeAI(reply="Chalo theek hai, maaf kiya... lekin yaad rahega.", mood="MAAN_GAYA")
@@ -472,3 +483,62 @@ def test_kela_mood_word_is_removed_from_the_reply(monkeypatch):
     assert asyncio.run(client.ask("hi", personality="KELA")).reply == "Biryani? Abhi nahi."
     monkeypatch.setattr(client, "_get_client", lambda: fake('{"reply": "Naraz nahi hoon main!", "mood": "MAAN_GAYA"}'))
     assert asyncio.run(client.ask("hi", personality="KELA")).reply == "Naraz nahi hoon main!"
+
+
+
+# ---------------- hidden personalities ----------------
+
+def test_hidden_modes_need_the_password(make_client):
+    client = make_client()
+    headers = login(client)
+    # Locked: a hidden mode can't be switched on, even by the owner, and isn't named.
+    response = client.post("/api/personality", json={"personality": "AMMI"}, headers=headers)
+    assert response.status_code == 422 and "AMMI" not in response.text
+    assert client.post("/api/personalities/unlock", json={"password": "wrong"}).status_code == 401
+    token = client.post("/api/personalities/unlock", json={"password": SECRET_MODES}).json()["token"]
+    with_token = {"X-Unlock-Token": token}
+    body = client.get("/api/personalities", headers=with_token).json()
+    assert [p["id"] for p in body["personalities"]] == ["NORMAL", "GF", "ROAST", "CRAZY", "KELA", "AMMI", "SHAYAR", "USTAD"]
+    assert body["unlocked"] is True and body["locked"] == 0
+    assert client.post("/api/personality", json={"personality": "AMMI"}, headers={**headers, **with_token}).status_code == 200
+    # The owner's login token is not an unlock token.
+    assert client.get("/api/personalities", headers={"X-Unlock-Token": headers["Authorization"][7:]}).json()["unlocked"] is False
+
+
+def test_an_active_hidden_mode_stays_secret(make_client):
+    client = make_client()
+    headers = unlocked(client, login(client))
+    ws, sock = connect_device(client)
+    sock.receive_json()
+    client.post("/api/personality", json={"personality": "KELA"}, headers=headers)
+    sock.receive_json()                                                  # set_personality
+    heartbeat(sock, personality="KELA", expression="KELA", persona_mood="NARAZ")
+    client.app.state.ai = FakeAI(reply="Jao.", mood="NARAZ")
+    client.post("/api/chat", json={"message": "hi"}, headers=headers)
+    assert wait_for(lambda: client.get("/api/status").json()["device"]["report"].get("expression") == "SECRET")
+
+    public = client.get("/api/status").json()
+    assert public["personality"]["id"] == "SECRET" and "Kela" not in str(public)
+    assert public["device"]["report"]["personality"] == "SECRET"
+    assert client.get("/api/personalities").json()["active"] == "SECRET"
+    owner_only = client.get("/api/history", headers=login(client)).json()["entries"]
+    assert {e["personality"] for e in owner_only} == {"SECRET"}
+    revealed = client.get("/api/status", headers=headers).json()
+    assert revealed["personality"]["id"] == "KELA" and revealed["device"]["report"]["expression"] == "KELA"
+    assert client.get("/api/history", headers=headers).json()["entries"][-1]["personality"] == "KELA"
+
+
+def test_hidden_modes_stay_locked_without_a_server_password(make_client):
+    client = make_client(secret_modes_password="")
+    assert client.post("/api/personalities/unlock", json={"password": "anything"}).status_code == 503
+
+
+def test_live_socket_unlock(make_client):
+    client = make_client()
+    headers = unlocked(client, login(client))
+    client.post("/api/personality", json={"personality": "AMMI"}, headers=headers)
+    with client.websocket_connect("/ws/live") as live:
+        assert live.receive_json()["status"]["personality"]["id"] == "SECRET"
+        live.send_json({"type": "unlock", "token": headers["X-Unlock-Token"]})
+        assert live.receive_json()["type"] == "unlock_ok"
+        assert live.receive_json()["status"]["personality"]["id"] == "AMMI"

@@ -22,10 +22,15 @@ const GLYPHS = {
   EXCL: [0x00, 0x00, 0x5F, 0x00, 0x00],  // !
   M: [0x7F, 0x02, 0x0C, 0x02, 0x7F],
   P: [0x7F, 0x09, 0x09, 0x09, 0x06],
+  O: [0x3E, 0x41, 0x41, 0x41, 0x3E],
+  Y: [0x07, 0x08, 0x70, 0x08, 0x07],
+  E: [0x7F, 0x49, 0x49, 0x49, 0x41],
+  W: [0x3F, 0x40, 0x38, 0x40, 0x3F],
 };
 
 // Personality modes (firmware personality.h)
-export const PERSONALITY_FACES = ["GF", "ROAST", "CRAZY", "KELA"];
+// SECRET is website-only: shown instead of a hidden mode's face until it is unlocked.
+export const PERSONALITY_FACES = ["GF", "ROAST", "CRAZY", "KELA", "AMMI", "SHAYAR", "USTAD", "SECRET"];
 // Kela Kha Gya's sulking loop (KELA_CYCLE_MS / KELA_PEEK_AT / KELA_HMPH_AT)
 const KELA_CYCLE_MS = 6000, KELA_PEEK_AT = 3500, KELA_HMPH_AT = 4300;
 export const REACT_MS = 3500;            // PERSONALITY_REACT_MS
@@ -535,6 +540,201 @@ const FACES = {
   },
 };
 
+// ---------------- Ammi / Shayar / Ustad / Secret (ports from face.cpp) ----------------
+
+const AMMI_L = 38, AMMI_R = 90;
+const USTAD_L = 36, USTAD_R = 92, USTAD_Y = 34;
+
+function dots(f, x0, y, T, period) {
+  const active = Math.floor(T / period) % 3;
+  for (let i = 0; i < 3; i++) {
+    if (i === active) f.fillCircle(x0 + i * 8, y, 1, WHITE);
+    else f.pixel(x0 + i * 8, y, WHITE);
+  }
+}
+
+Object.assign(FACES, {
+  AMMI(f, s, h, t) {
+    const T = Math.floor(t);
+    h.curve(64, 12, 62, -11, 2);
+    f.fillRect(2, 12, 2, 52, WHITE);
+    f.fillRect(124, 12, 2, 52, WHITE);
+
+    if (s.variant === "react") {
+      const react = s.reactAge;
+      for (const cx of [AMMI_L, AMMI_R]) {
+        f.fillRoundRect(cx - 12, 22, 24, 16, 6, WHITE);
+        f.fillCircle(cx, 30, 4, BLACK);
+      }
+      h.brow(AMMI_L - 13, 14, AMMI_L + 11, 19);
+      h.brow(AMMI_R - 11, 19, AMMI_R + 13, 14);
+      f.fillCircle(64, 52, 7, WHITE);
+      f.fillCircle(64, 52, 4, BLACK);
+      f.glyph(GLYPHS.O, 53, 5); f.glyph(GLYPHS.Y, 59, 5);
+      f.glyph(GLYPHS.E, 65, 5); f.glyph(GLYPHS.EXCL, 71, 5);
+      if (react < 1000) {
+        const p = react / 1000;
+        const x = 128 - Math.floor(react * 150 / 1000), y = 34 - Math.trunc(20 * Math.sin(p * 3.1416));
+        f.fillRoundRect(x - 2, y - 8, 26, 15, 5, BLACK);
+        f.fillRoundRect(x, y - 2, 22, 8, 4, WHITE);
+        h.curve(x + 11, y - 1, 6, -6, 2);
+      }
+      return;
+    }
+
+    const thinking = s.variant === "thinking";
+    const py = thinking ? 4 : -3;
+    for (const cx of [AMMI_L, AMMI_R]) {
+      f.fillRoundRect(cx - 12, 20, 24, 15, 6, WHITE);
+      f.fillCircle(cx, 27 + py, 4, BLACK);
+    }
+    h.brow(AMMI_L - 13, 14, AMMI_L + 11, 16);
+    h.brow(AMMI_R - 11, 16, AMMI_R + 13, 14);
+    for (const cx of [AMMI_L, AMMI_R]) { f.fillRect(cx - 13, 36, 26, 2, WHITE); h.curve(cx, 37, 13, 8, 2); }
+    f.line(AMMI_L + 13, 37, AMMI_R - 13, 37, WHITE);
+
+    if (thinking) {
+      f.fillRect(58, 55, 12, 2, WHITE);
+      dots(f, 56, 16, T, 300);
+    } else if (Math.floor(T / 150) % 2) {
+      f.fillRoundRect(58, 52, 12, 8, 3, WHITE);
+      f.fillRoundRect(60, 54, 8, 4, 2, BLACK);
+    } else {
+      f.fillRect(57, 55, 14, 2, WHITE);
+    }
+  },
+
+  SHAYAR(f, s, h, t) {
+    const T = Math.floor(t), cxL = h.faceCX(true), cxR = h.faceCX(false), cy = 30;
+    if (s.variant === "react") {
+      h.curve(cxL, cy + 2, 13, -5, 3);
+      h.curve(cxR, cy + 2, 13, -5, 3);
+      h.curve(64, 48, 10, 5, 3);
+      let x = 40;
+      for (let w = 0; w < 2; w++) {
+        [GLYPHS.W, GLYPHS.A, GLYPHS.H].forEach((g, i) => f.glyph(g, x + i * 6, 2));
+        x += 24;
+      }
+      f.glyph(GLYPHS.EXCL, x - 6, 2);
+      const sr = 2 + Math.floor(T / 150) % 2;
+      h.sparkle(8, 40, sr); h.sparkle(120, 40, sr);
+      h.sparkle(16, 56, 4 - sr); h.sparkle(112, 56, 4 - sr);
+      return;
+    }
+
+    f.fillCircle(110, 12, 8, WHITE);
+    f.fillCircle(114, 9, 8, BLACK);
+    [[22, 12], [46, 4], [76, 8], [92, 20]].forEach(([x, y], i) => h.sparkle(x, y, 1 + (Math.floor(T / 400) + i) % 2));
+
+    if (s.variant === "thinking") {
+      h.curve(cxL, cy + 2, 13, -5, 3);
+      h.curve(cxR, cy + 2, 13, -5, 3);
+      const len = Math.floor(T / 40) % 50;
+      for (let dx = 0; dx < len; dx++) f.pixel(38 + dx, 58 + Math.trunc(2 * Math.sin(dx * 0.7)), WHITE);
+      const qx = 38 + len;
+      f.line(qx, 58, qx + 9, 44, WHITE);
+      f.line(qx + 1, 58, qx + 10, 44, WHITE);
+      f.fillTriangle(qx + 6, 47, qx + 14, 38, qx + 11, 49, WHITE);
+      return;
+    }
+
+    for (const cx of [cxL, cxR]) {
+      f.fillRoundRect(cx - 17, cy - 6, 34, 18, 8, WHITE);
+      f.fillCircle(cx - 5, cy + 3, 5, BLACK);
+      f.fillRect(cx - 18, cy - 7, 36, 7, BLACK);
+      f.line(cx - 17, cy, cx - 21, cy - 3, WHITE);
+      f.line(cx + 17, cy, cx + 21, cy - 3, WHITE);
+    }
+    h.curve(64, 50, 8, 3, 2);
+  },
+
+  USTAD(f, s, h, t) {
+    const T = Math.floor(t), ey = USTAD_Y;
+    f.fillTriangle(40, 6, 64, 0, 88, 6, WHITE);
+    f.fillTriangle(40, 6, 64, 12, 88, 6, WHITE);
+    f.fillRect(54, 10, 20, 5, WHITE);
+    f.line(64, 6, 86, 8, WHITE);
+    f.line(86, 8, 86, 15, WHITE);
+    f.fillRect(85, 15, 3, 4, WHITE);
+    const glasses = () => {
+      for (const cx of [USTAD_L, USTAD_R]) {
+        f.fillRect(cx - 15, ey - 10, 30, 1, WHITE); f.fillRect(cx - 15, ey + 10, 30, 1, WHITE);
+        f.fillRect(cx - 15, ey - 10, 1, 21, WHITE); f.fillRect(cx + 14, ey - 10, 1, 21, WHITE);
+        f.fillRect(cx - 14, ey - 9, 28, 1, WHITE); f.fillRect(cx - 14, ey + 9, 28, 1, WHITE);
+        f.fillRect(cx - 14, ey - 9, 1, 19, WHITE); f.fillRect(cx + 13, ey - 9, 1, 19, WHITE);
+      }
+      f.line(USTAD_L + 15, ey - 4, USTAD_R - 15, ey - 4, WHITE);
+    };
+    const eyes = (px, py) => {
+      for (const cx of [USTAD_L, USTAD_R]) {
+        f.fillRoundRect(cx - 10, ey - 6, 20, 14, 5, WHITE);
+        f.fillCircle(cx + px, ey + 1 + py, 4, BLACK);
+      }
+    };
+    const react = s.variant === "react";
+
+    if (react && s.mood === "CORRECT") {
+      h.curve(USTAD_L, ey + 2, 9, -4, 2);
+      h.curve(USTAD_R, ey + 2, 9, -4, 2);
+      glasses();
+      h.curve(64, 49, 10, 5, 3);
+      for (let k = 0; k < 3; k++) { f.line(108, 38 + k, 114, 46 + k, WHITE); f.line(114, 46 + k, 125, 26 + k, WHITE); }
+      const sr = 1 + Math.floor(T / 150) % 2;
+      h.sparkle(10, 50, sr + 1); h.sparkle(118, 56, 3 - sr);
+      return;
+    }
+    if (react && s.mood === "WRONG") {
+      eyes(0, 0);
+      glasses();
+      h.brow(USTAD_L - 12, ey - 13, USTAD_L + 12, ey - 11);
+      h.curve(USTAD_R, ey - 15, 12, -4, 2);
+      for (let dx = -9; dx <= 9; dx++) f.fillRect(64 + dx, 53 + Math.trunc(2 * Math.sin(dx * 0.7)), 1, 2, WHITE);
+      for (let k = 0; k < 3; k++) { f.line(110 + k, 26, 124 + k, 42, WHITE); f.line(124 + k, 26, 110 + k, 42, WHITE); }
+      return;
+    }
+    if (react) {
+      eyes(3, -2);
+      glasses();
+      h.curve(USTAD_R, ey - 14, 12, -2, 2);
+      h.brow(USTAD_L - 12, ey - 14, USTAD_L + 12, ey - 14);
+      h.curve(64, 50, 8, 4, 2);
+      f.circle(117, 32, 6, WHITE);
+      f.fillRect(115, 39, 5, 4, WHITE);
+      if (Math.floor(T / 200) % 2) { f.line(117, 22, 117, 19, WHITE); f.line(108, 27, 106, 25, WHITE); f.line(126, 27, 127, 25, WHITE); }
+      return;
+    }
+    if (s.variant === "thinking") {
+      eyes(4, -3);
+      glasses();
+      h.brow(USTAD_L - 12, ey - 14, USTAD_L + 12, ey - 14);
+      h.brow(USTAD_R - 12, ey - 16, USTAD_R + 12, ey - 13);
+      h.curve(64, 52, 5, -1, 2);
+      dots(f, 56, 60, T, 250);
+      return;
+    }
+    eyes(0, 0);
+    glasses();
+    h.brow(USTAD_L - 12, ey - 14, USTAD_L + 12, ey - 14);
+    h.curve(USTAD_R, ey - 14, 12, -2, 2);
+    h.curve(64, 51, 7, 3, 2);
+    if (T % 3000 < 300) {
+      f.line(USTAD_R - 8, ey + 5, USTAD_R - 2, ey - 5, BLACK);
+      f.line(USTAD_R - 5, ey + 5, USTAD_R + 1, ey - 5, BLACK);
+    }
+  },
+
+  // A hidden personality is on, and this browser hasn't unlocked it: a padlock.
+  SECRET(f, s, h, t) {
+    const T = Math.floor(t);
+    h.curve(64, 30, 10, -12, 3);
+    f.fillRoundRect(50, 28, 28, 22, 4, WHITE);
+    f.fillCircle(64, 36, 3, BLACK);
+    f.fillRect(63, 38, 3, 6, BLACK);
+    const sr = 1 + Math.floor(T / 500) % 2;
+    h.sparkle(34, 22, sr); h.sparkle(94, 46, 3 - sr);
+  },
+});
+
 // ---------------- Kela Kha Gya helpers (ports from face.cpp) ----------------
 
 function hmph(f, x, y, bang) {
@@ -763,7 +963,7 @@ export class OledView {
    * variant: "idle" | "thinking" | "react" (personality faces only).
    * cycle: demo loop idle -> thinking -> react, for previews of a personality face.
    */
-  constructor(canvas, { expression = "IDLE", animated = true, variant = "idle", cycle = false, mood = "" } = {}) {
+  constructor(canvas, { expression = "IDLE", animated = true, variant = "idle", cycle = false, mood = "", cycleMoods = null } = {}) {
     this.canvas = canvas;
     this.canvas.width = W;
     this.canvas.height = H;
@@ -777,6 +977,7 @@ export class OledView {
     this.variant = variant;
     this.cycle = cycle;
     this.mood = mood;
+    this.cycleMoods = cycleMoods;      // previews: a different mood on every loop
     this.reactStart = -Infinity;
     this.introStart = -Infinity;
     this.draw(1234);
@@ -811,8 +1012,7 @@ export class OledView {
       const phase = Math.floor(t) % 10000;              // 4 s idle, 2.5 s thinking, 3.5 s reaction
       s.variant = phase < 4000 ? "idle" : phase < 6500 ? "thinking" : "react";
       s.reactAge = phase - 6500;
-      // Kela previews: naraz on even loops, forgiven on odd ones.
-      if (this.cycle === "moods") s.mood = Math.floor(t / 10000) % 2 ? "MAAN_GAYA" : "NARAZ";
+      if (this.cycleMoods?.length) s.mood = this.cycleMoods[Math.floor(t / 10000) % this.cycleMoods.length];
     } else {
       s.reactAge = t - this.reactStart;
       s.variant = this.variant === "react" && (s.reactAge < 0 || s.reactAge >= REACT_MS) ? "idle" : this.variant;

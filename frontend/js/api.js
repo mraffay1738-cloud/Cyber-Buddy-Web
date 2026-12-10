@@ -23,11 +23,17 @@ let tokenProvider = () => null;
 /** auth.js registers a function that returns the current session token. */
 export function setTokenProvider(fn) { tokenProvider = fn; }
 
+let unlockProvider = () => null;
+/** unlock.js registers a function that returns the hidden-modes unlock token. */
+export function setUnlockProvider(fn) { unlockProvider = fn; }
+
 export async function api(path, { method = "GET", body, timeoutMs = 20000 } = {}) {
   const headers = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const token = tokenProvider();
   if (token) headers.Authorization = `Bearer ${token}`;
+  const unlockToken = unlockProvider();
+  if (unlockToken) headers["X-Unlock-Token"] = unlockToken;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

@@ -5,8 +5,9 @@
 import { wsUrl } from "./api.js";
 
 export class LiveClient {
-  constructor({ getToken, onMessage, onConnection }) {
+  constructor({ getToken, getUnlockToken = () => null, onMessage, onConnection }) {
     this.getToken = getToken;
+    this.getUnlockToken = getUnlockToken;
     this.onMessage = onMessage;
     this.onConnection = onConnection;   // (connected: boolean) => void
     this.ws = null;
@@ -30,6 +31,14 @@ export class LiveClient {
     const token = this.getToken();
     if (token && this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: "auth", token }));
+    }
+  }
+
+  /** Sends the hidden-modes unlock token, e.g. right after unlocking. */
+  sendUnlock() {
+    const token = this.getUnlockToken();
+    if (token && this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: "unlock", token }));
     }
   }
 
@@ -62,6 +71,7 @@ export class LiveClient {
     ws.onopen = () => {
       this.retryMs = 1000;
       this._setConnected(true);
+      this.sendUnlock();
       this.authenticate();
       clearInterval(this.pingTimer);
       // Keeps proxies (Render, nginx) from closing an idle socket.

@@ -8,6 +8,12 @@ import { PERSONALITY_FALLBACK, isSpecial } from "./personality.js";
 
 const MAX_LEN = 500;
 
+// How a personality's mood is shown under a reply.
+const MOOD_LABELS = {
+  NARAZ: "naraz", MAAN_GAYA: "maan gaya",
+  TEACHING: "teaching", CORRECT: "✓ sahi jawab", WRONG: "✗ ghalat",
+};
+
 export class ChatView {
   constructor({ onLoginRequest }) {
     this.log = document.getElementById("chat-log");
@@ -79,7 +85,7 @@ export class ChatView {
       entry.source === "device" ? el("span", {}, "· from the robot's Serial Monitor") : null,
       isAi && mode ? el("span", { class: "msg-mode" }, `· ${modeName}`) : null,
       isAi && entry.mood ? el("span", { class: "msg-mood", dataset: { mood: entry.mood } },
-        entry.mood === "MAAN_GAYA" ? "· maan gaya" : "· naraz") : null,
+        `· ${MOOD_LABELS[entry.mood] || entry.mood.toLowerCase()}`) : null,
       isAi && !mode && entry.emotion ? el("span", { class: "msg-emotion" }, `· ${title(entry.emotion)}`) : null,
     );
 

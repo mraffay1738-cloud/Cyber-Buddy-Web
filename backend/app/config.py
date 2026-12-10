@@ -49,6 +49,8 @@ class Settings:
     owner_password: str = ""
     session_secret: str = ""
     session_hours: int = 168
+    # Unlocks the hidden personalities (Mehbooba, Kela Kha Gya, Ammi). Empty = they stay locked.
+    secret_modes_password: str = ""
 
     # ---- ESP32 device ----
     device_token: str = ""
@@ -77,6 +79,7 @@ class Settings:
             owner_password=os.getenv("OWNER_PASSWORD", ""),
             session_secret=os.getenv("SESSION_SECRET", ""),
             session_hours=_int("SESSION_HOURS", 168),
+            secret_modes_password=os.getenv("SECRET_MODES_PASSWORD", ""),
             device_token=os.getenv("DEVICE_TOKEN", ""),
             device_id=os.getenv("DEVICE_ID", "cyber-buddy-01"),
             heartbeat_interval_s=_int("HEARTBEAT_INTERVAL_S", 10),

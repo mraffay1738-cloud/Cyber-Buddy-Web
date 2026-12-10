@@ -4,6 +4,7 @@
 
 import { api } from "./api.js";
 import { auth, setupLoginDialog } from "./auth.js";
+import { unlock } from "./unlock.js";
 import { LiveClient } from "./live.js";
 import { ChatView } from "./chat.js";
 import { mountOled, EXPRESSIONS, PERSONALITY_FACES } from "./oled.js";
@@ -28,6 +29,9 @@ const state = {
   personalities: { ...PERSONALITY_FALLBACK },   // replaced by GET /api/personalities
   switching: false,      // a mode switch request is in flight
   personaMood: "NARAZ",  // KELA's mood from the last reply (used while the robot is offline)
+  // From GET /api/personalities: what this browser may see. Until it answers: the public ones.
+  visibleIds: ["NORMAL", "ROAST", "CRAZY", "SHAYAR", "USTAD"],
+  lockedCount: 3,
 };
 
 const oleds = {};
@@ -107,6 +111,7 @@ auth.onChange((owner) => {
 
 const live = new LiveClient({
   getToken: () => auth.token,
+  getUnlockToken: () => unlock.token,
   onConnection(connected) {
     state.liveConnected = connected;
     if (connected) {
@@ -129,6 +134,9 @@ const live = new LiveClient({
       case "auth_failed":
         auth.logout();
         break;
+      case "unlock_failed":
+        unlock.lock();
+        break;
       case "history":
         chat.setHistory(message.entries || []);
         break;
@@ -142,6 +150,7 @@ const live = new LiveClient({
         break;
       case "personality":
         if (message.personality === "KELA") state.personaMood = "NARAZ";   // always starts out naraz
+        if (message.personality === "USTAD") state.personaMood = "TEACHING";
         if (state.status) {
           state.status.personality = { ...(state.status.personality || {}), id: message.personality };
           render();
@@ -498,7 +507,13 @@ function renderModes() {
 
   setText("mode-active-name", info.name);
   setText("mode-active-tagline", info.tagline);
-  const rules = special
+  $("mode-lock").hidden = state.lockedCount === 0;
+  $("mode-unlocked").hidden = state.lockedCount !== 0 || !unlock.isUnlocked;
+  setText("mode-lock-count", `${state.lockedCount} hidden mode${state.lockedCount === 1 ? "" : "s"}`);
+  const rules = id === "SECRET"
+    ? [["Mode", "A hidden personality is on. Unlock the hidden modes below to see which one."],
+       ["Touch pads", "off"], ["Emotion faces & remote emotions", "locked"]]
+    : special
     ? [["Voice", info.description], ["Face", info.face], ["Head", info.head],
        ["Touch pads", "off"], ["Emotion faces & remote emotions", "locked"], ["Sleep", "off"]]
     : [["Voice", info.description], ["Touch pads", "on: Happy · Sad · Angry"], ["Sleep", "after 60 s alone"],
@@ -539,7 +554,7 @@ function renderModes() {
 function buildModeCards() {
   const grid = $("mode-grid");
   grid.replaceChildren();
-  for (const id of PERSONALITY_IDS) {
+  for (const id of state.visibleIds) {
     const info = personalityInfo(id);
     const canvas = el("canvas", { class: "oled", "aria-hidden": "true" });
     const button = el("button", { class: "btn btn-primary", type: "button" }, "Turn on");
@@ -550,6 +565,7 @@ function buildModeCards() {
     grid.append(el("article", { class: "mode-card", dataset: { mode: id } },
       el("div", { class: "device-bezel device-bezel-sm" }, canvas),
       el("div", { class: "mode-card-body" },
+        info.hidden ? el("span", { class: "tag tag-secret" }, "🔓 unlocked") : null,
         el("h3", {}, info.name),
         el("p", { class: "mode-tagline" }, info.tagline),
         el("p", { class: "muted small" }, info.description || ""),
@@ -557,9 +573,9 @@ function buildModeCards() {
         info.head && id !== "NORMAL" ? el("p", { class: "small" }, el("strong", {}, "Head: "), info.head) : null),
       button));
     // Normal previews the idle face; the others loop idle -> thinking -> reaction.
-    // Kela alternates between naraz and forgiven loops.
+    // Modes with moods (Kela, Ustad) show a different mood on every loop.
     mountOled(canvas, id === "NORMAL" ? { expression: "IDLE" }
-      : { expression: id, cycle: personalityInfo(id).moods?.length ? "moods" : true });
+      : { expression: id, cycle: true, cycleMoods: personalityInfo(id).moods || null });
   }
   renderModes();
 }
@@ -568,6 +584,8 @@ async function loadPersonalities() {
   try {
     const data = await api("/api/personalities", { timeoutMs: 70000 });
     for (const info of data.personalities || []) state.personalities[info.id] = info;
+    state.visibleIds = (data.personalities || []).map((p) => p.id);
+    state.lockedCount = data.locked || 0;
     if (state.status) state.status.personality = { ...(state.status.personality || {}), id: data.active };
   } catch { /* fallbacks stay */ }
   lastTheme = "";
@@ -582,6 +600,7 @@ async function switchPersonality(id) {
   try {
     const answer = await api("/api/personality", { method: "POST", body: { personality: id } });
     if (answer.personality === "KELA" && activePersonality() !== "KELA") state.personaMood = "NARAZ";
+    if (answer.personality === "USTAD" && activePersonality() !== "USTAD") state.personaMood = "TEACHING";
     if (state.status) state.status.personality = { ...(state.status.personality || {}), id: answer.personality };
     result.className = "small";
     result.textContent = `${personalityInfo(id).name} is on.` +
@@ -594,6 +613,39 @@ async function switchPersonality(id) {
     render();
   }
 }
+
+// ---------------- hidden personalities ----------------
+
+$("unlock-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = $("unlock-password");
+  const result = $("unlock-result");
+  const button = event.submitter || $("unlock-form").querySelector("button");
+  button.disabled = true;
+  try {
+    await unlock.unlock(input.value);
+    input.value = "";
+    result.className = "small";
+    result.textContent = "Unlocked on this device.";
+  } catch (error) {
+    result.className = "small error-text";
+    result.textContent = error.status === 401 ? "Wrong password." : error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("relock").addEventListener("click", () => {
+  setText("unlock-result", "");
+  unlock.lock();
+});
+
+unlock.onChange((isUnlocked) => {
+  if (isUnlocked) live.sendUnlock();
+  else live.restart();          // the server must stop sending this page the hidden names
+  loadPersonalities();
+  refreshStatus();
+});
 
 // ---------------- one-time page setup ----------------
 

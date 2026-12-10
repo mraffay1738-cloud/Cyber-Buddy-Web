@@ -20,6 +20,8 @@ services:
         sync: false
       - key: SESSION_SECRET
         generateValue: true
+      - key: SECRET_MODES_PASSWORD
+        sync: false
       - key: DEVICE_TOKEN
         sync: false
       - key: DEVICE_ID

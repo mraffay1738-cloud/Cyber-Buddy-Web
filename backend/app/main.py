@@ -19,10 +19,11 @@ from .ai import AIClient, AIError
 from .chat import run_chat
 from .config import APP_VERSION, Settings
 from .emotions import EMOTIONS, normalize_emotion
-from .hub import Hub, Viewer
-from .personalities import PERSONALITIES, normalize_personality, public_info
-from .security import (RateLimiter, client_ip, create_session_token, is_owner,
-                       require_owner, safe_equals, verify_session_token)
+from .hub import Hub, Viewer, mask_entry
+from .personalities import PERSONALITIES, SECRET_ID, is_hidden, normalize_personality, public_info
+from .security import (RateLimiter, client_ip, create_session_token, create_unlock_token, is_owner,
+                       is_unlocked, require_owner, safe_equals, verify_session_token,
+                       verify_unlock_token)
 
 log = logging.getLogger("cyberbuddy")
 
@@ -38,6 +39,10 @@ class LoginRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=MAX_MESSAGE_LENGTH)
+
+
+class UnlockRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
 
 
 class PersonalityRequest(BaseModel):
@@ -137,7 +142,7 @@ def _add_http_routes(app: FastAPI) -> None:
     @app.get("/api/status", tags=["status"])
     async def status(request: Request):
         """Live server + device status. The owner also sees IP, Wi-Fi name and errors."""
-        return request.app.state.hub.status(owner=is_owner(request))
+        return request.app.state.hub.status(owner=is_owner(request), unlocked=is_unlocked(request))
 
     @app.get("/api/emotions", tags=["status"])
     async def emotions():
@@ -147,7 +152,31 @@ def _add_http_routes(app: FastAPI) -> None:
     async def personalities(request: Request):
         """All personalities and which one is on. Public: anyone can see the robot's mode."""
         hub: Hub = request.app.state.hub
-        return {"active": hub.personality, "personalities": [public_info(p) for p in PERSONALITIES.values()]}
+        unlocked = is_unlocked(request)
+        visible = [public_info(p) for p in PERSONALITIES.values() if unlocked or not p.hidden]
+        active = SECRET_ID if is_hidden(hub.personality) and not unlocked else hub.personality
+        return {
+            "active": active,
+            "personalities": visible,
+            "locked": 0 if unlocked else sum(1 for p in PERSONALITIES.values() if p.hidden),
+            "unlocked": unlocked,
+        }
+
+    @app.post("/api/personalities/unlock", tags=["personality"])
+    async def unlock_personalities(body: UnlockRequest, request: Request):
+        """Reveals the hidden personalities for this browser (SECRET_MODES_PASSWORD)."""
+        settings: Settings = request.app.state.settings
+        if not request.app.state.login_limiter.allow("unlock:" + client_ip(request)):
+            raise HTTPException(429, "Too many attempts. Wait a minute and try again.")
+        if not settings.secret_modes_password or not settings.session_secret:
+            raise HTTPException(503, "Hidden modes are not set up on the server (SECRET_MODES_PASSWORD).")
+        if not safe_equals(body.password, settings.secret_modes_password):
+            log.warning("Wrong secret-modes password from %s", client_ip(request))
+            await asyncio.sleep(0.5)
+            raise HTTPException(401, "Wrong password.")
+        token, expires_at = create_unlock_token(settings)
+        log.info("Hidden personalities unlocked")
+        return {"token": token, "expires_at": expires_at}
 
     @app.post("/api/personality", tags=["personality"], dependencies=[Depends(require_owner)])
     async def set_personality(body: PersonalityRequest, request: Request):
@@ -156,8 +185,11 @@ def _add_http_routes(app: FastAPI) -> None:
         Works while the robot is offline too: it gets the mode when it reconnects.
         """
         personality = normalize_personality(body.personality)
-        if personality is None:
-            raise HTTPException(422, f"Unknown personality. Use one of: {', '.join(PERSONALITIES)}")
+        unlocked = is_unlocked(request)
+        if personality is None or (is_hidden(personality) and not unlocked):
+            # A locked mode answers exactly like an unknown one: its name stays secret.
+            names = [p.id for p in PERSONALITIES.values() if unlocked or not p.hidden]
+            raise HTTPException(422, f"Unknown personality. Use one of: {', '.join(names)}")
         hub: Hub = request.app.state.hub
         delivered = await hub.set_personality(personality)
         log.info("Personality set to %s (robot got it: %s)", personality, delivered)
@@ -197,7 +229,8 @@ def _add_http_routes(app: FastAPI) -> None:
 
     @app.get("/api/history", tags=["chat"], dependencies=[Depends(require_owner)])
     async def history(request: Request):
-        return {"entries": list(request.app.state.hub.history)}
+        unlocked = is_unlocked(request)
+        return {"entries": [mask_entry(e, unlocked) for e in request.app.state.hub.history]}
 
     @app.delete("/api/history", tags=["chat"], dependencies=[Depends(require_owner)])
     async def clear_history(request: Request):
@@ -211,7 +244,8 @@ def _add_http_routes(app: FastAPI) -> None:
         """Supported command: set_emotion (shows an emotion on the OLED, like an AI reply)."""
         hub: Hub = request.app.state.hub
         if not PERSONALITIES[hub.personality].uses_emotions:
-            raise HTTPException(409, f"Emotions are locked while {PERSONALITIES[hub.personality].name} is on.")
+            name = "a secret mode" if is_hidden(hub.personality) else PERSONALITIES[hub.personality].name
+            raise HTTPException(409, f"Emotions are locked while {name} is on.")
         emotion = normalize_emotion(body.emotion)
         if body.emotion.strip().upper() not in EMOTIONS:
             raise HTTPException(422, f"Unknown emotion. Use one of: {', '.join(EMOTIONS)}")
@@ -355,10 +389,21 @@ def _add_websocket_routes(app: FastAPI) -> None:
                     if verify_session_token(settings, str(msg.get("token", ""))):
                         viewer.owner = True
                         await websocket.send_json({"type": "auth_ok"})
-                        await websocket.send_json({"type": "status", "status": hub.status(owner=True)})
-                        await websocket.send_json({"type": "history", "entries": list(hub.history)})
+                        await websocket.send_json({"type": "status", "status": hub.status(owner=True, unlocked=viewer.unlocked)})
+                        await websocket.send_json({"type": "history",
+                                                   "entries": [mask_entry(e, viewer.unlocked) for e in hub.history]})
                     else:
                         await websocket.send_json({"type": "auth_failed"})
+                elif kind == "unlock":
+                    # Reveals the hidden personalities on this connection.
+                    if verify_unlock_token(settings, str(msg.get("token", ""))):
+                        viewer.unlocked = True
+                        await websocket.send_json({"type": "unlock_ok"})
+                        await websocket.send_json({"type": "status", "status": hub.status(owner=viewer.owner, unlocked=True)})
+                        if viewer.owner:
+                            await websocket.send_json({"type": "history", "entries": list(hub.history)})
+                    else:
+                        await websocket.send_json({"type": "unlock_failed"})
                 elif kind == "ping":
                     await websocket.send_json({"type": "pong"})
         except WebSocketDisconnect:

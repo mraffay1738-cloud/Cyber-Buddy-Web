@@ -21,8 +21,9 @@ Errors look like `{"detail": "message"}`.
 | GET | `/api/history` | 🔒 | `{"entries":[…]}`: the last 100 chat entries (in memory). |
 | DELETE | `/api/history` | 🔒 | Clears the history. |
 | POST | `/api/device/command` | 🔒 | `{"command":"set_emotion","emotion":"HAPPY"}`. Returns 409 if the robot is offline or a personality mode is on, and 422 for an unknown emotion. |
-| GET | `/api/personalities` | 🔓 | `{"active":"NORMAL","personalities":[…]}`: id, name, tagline, description, face, head, placeholder, uses_emotions. The prompts stay on the server. |
-| POST | `/api/personality` | 🔒 | `{"personality":"GF"}` (`NORMAL`, `GF`, `ROAST`, `CRAZY`, `KELA`) returns `{"personality","delivered_to_device"}`. Stays on until switched again; an offline robot gets it when it reconnects. 422 for an unknown id. |
+| GET | `/api/personalities` | 🔓 | `{"active","personalities":[…],"locked","unlocked"}`: id, name, tagline, description, face, head, placeholder, uses_emotions, moods, hidden. Hidden personalities are only listed with a valid `X-Unlock-Token`; `locked` counts the ones left out. The prompts stay on the server. |
+| POST | `/api/personalities/unlock` | 🔓 | `{"password"}` checked against `SECRET_MODES_PASSWORD` returns `{"token","expires_at"}`. Send it as the `X-Unlock-Token` header. 401 wrong password, 503 when no password is set on the server, 429 after 5 tries a minute. |
+| POST | `/api/personality` | 🔒 | `{"personality":"GF"}` (`NORMAL`, `GF`, `ROAST`, `CRAZY`, `KELA`, `AMMI`, `SHAYAR`, `USTAD`) returns `{"personality","delivered_to_device"}`. Stays on until switched again; an offline robot gets it when it reconnects. 422 for an unknown id. |
 
 ### Personalities
 
@@ -33,6 +34,10 @@ Only one is on at a time. `NORMAL` answers with `{"reply","emotion"}`; `GF`, `RO
 Every AI request has a hard deadline (2 × `AI_TIMEOUT_S`), and an unusable answer is asked for once more if there is time. While a special mode is on, the robot shows that mode's face, and its touch pads, sleep and emotion faces are off.
 
 `/api/status` includes `"personality": {"id","name","since"}`.
+
+`USTAD` also has moods: `TEACHING` (default), `CORRECT` or `WRONG` for your answer to its quiz question.
+
+**Hidden personalities** (`GF` Mehbooba, `KELA`, `AMMI`) need the unlock token, even for the owner: without it they are not listed, can't be switched on (422, like an unknown id), and when one is active everything shows `"SECRET"` / "Secret Mode 🔒" instead: the status, the robot's reported `personality` and `expression`, chat entries' `personality`, and the live `personality` message.
 
 A chat entry looks like this:
 
@@ -66,6 +71,7 @@ On connect, the server sends `{"type":"status","status":{…}}` (the public vers
 | Client sends | Server answers |
 |---|---|
 | `{"type":"auth","token":"…"}` | `auth_ok`, then the owner `status`, then `{"type":"history","entries":[…]}`, or `auth_failed` |
+| `{"type":"unlock","token":"…"}` | `unlock_ok`, then an unmasked `status` (and `history` for the owner), or `unlock_failed` |
 | `{"type":"ping"}` | `{"type":"pong"}` |
 
 Pushed by the server:

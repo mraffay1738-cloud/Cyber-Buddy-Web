@@ -53,6 +53,33 @@ def verify_session_token(settings: Settings, token: str | None) -> bool:
     return hmac.compare_digest(signature, _sign(settings.session_secret, payload))
 
 
+# ---------------- hidden personalities ----------------
+# A second signed token, separate from the owner login: it only reveals and allows
+# the hidden personalities. The browser sends it in the X-Unlock-Token header.
+
+def create_unlock_token(settings: Settings) -> tuple[str, int]:
+    expires_at = int(time.time()) + settings.session_hours * 3600
+    payload = f"unlock.{expires_at}.{secrets.token_urlsafe(8)}"
+    return f"{payload}.{_sign(settings.session_secret, payload)}", expires_at
+
+
+def verify_unlock_token(settings: Settings, token: str | None) -> bool:
+    if not token or not settings.session_secret or not settings.secret_modes_password:
+        return False
+    try:
+        payload, signature = token.rsplit(".", 1)
+        role, expires_at, _nonce = payload.split(".", 2)
+        if role != "unlock" or int(expires_at) < time.time():
+            return False
+    except ValueError:
+        return False
+    return hmac.compare_digest(signature, _sign(settings.session_secret, payload))
+
+
+def is_unlocked(request: Request) -> bool:
+    return verify_unlock_token(request.app.state.settings, request.headers.get("x-unlock-token"))
+
+
 def bearer_token(request: Request) -> str | None:
     header = request.headers.get("authorization", "")
     if header.lower().startswith("bearer "):

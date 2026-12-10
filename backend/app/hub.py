@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 from fastapi import WebSocket
 
 from .config import Settings
-from .personalities import DEFAULT_PERSONALITY, PERSONALITIES, normalize_personality
+from .personalities import (DEFAULT_PERSONALITY, PERSONALITIES, SECRET_ID, SECRET_NAME,
+                            is_hidden, normalize_personality)
 
 log = logging.getLogger("cyberbuddy.hub")
 
@@ -59,6 +60,14 @@ class DeviceState:
 class Viewer:
     websocket: WebSocket
     owner: bool = False
+    unlocked: bool = False      # may see the hidden personalities
+
+
+def mask_entry(entry: dict, unlocked: bool) -> dict:
+    """A chat entry as a viewer may see it: hidden personalities become "SECRET"."""
+    if unlocked or not is_hidden(entry.get("personality")):
+        return entry
+    return {**entry, "personality": SECRET_ID, "mood": None}
 
 
 class Hub:
@@ -215,9 +224,34 @@ class Hub:
         for viewer in dead:
             self.viewers.discard(viewer)
 
+    async def broadcast_each(self, build) -> None:
+        """Sends build(viewer) to every viewer (None = skip), so each gets its own view."""
+        dead = []
+        for viewer in list(self.viewers):
+            message = build(viewer)
+            if message is None:
+                continue
+            try:
+                await viewer.websocket.send_json(message)
+            except Exception:
+                dead.append(viewer)
+        for viewer in dead:
+            self.viewers.discard(viewer)
+
     async def broadcast_status(self) -> None:
-        await self.broadcast({"type": "status", "status": self.status(owner=False)})
-        await self.broadcast({"type": "status", "status": self.status(owner=True)}, owner_only=True)
+        cache: dict[tuple[bool, bool], dict] = {}
+
+        def build(viewer: Viewer) -> dict:
+            key = (viewer.owner, viewer.unlocked)
+            if key not in cache:
+                cache[key] = {"type": "status", "status": self.status(owner=viewer.owner, unlocked=viewer.unlocked)}
+            return cache[key]
+
+        await self.broadcast_each(build)
+
+    async def broadcast_entry(self, entry: dict) -> None:
+        """A new chat entry to the owner's browsers, masked for the ones that aren't unlocked."""
+        await self.broadcast_each(lambda v: {"type": "chat", "entry": mask_entry(entry, v.unlocked)} if v.owner else None)
 
     # ---------------- personality ----------------
 
@@ -228,11 +262,14 @@ class Hub:
         self.personality_chosen = True
         if changed:
             self.personality_since = time.time()
-            name = PERSONALITIES[personality].name
+            name = SECRET_NAME if is_hidden(personality) else PERSONALITIES[personality].name
             self.add_activity("Back to normal mode" if personality == DEFAULT_PERSONALITY
                               else f"{name} turned on: touch pads and emotions are off")
         delivered = await self.send_to_device({"type": "set_personality", "personality": personality})
-        await self.broadcast({"type": "personality", "personality": personality}, owner_only=False)
+        await self.broadcast_each(lambda v: {
+            "type": "personality",
+            "personality": SECRET_ID if is_hidden(personality) and not v.unlocked else personality,
+        })
         await self.broadcast_status()
         return delivered
 
@@ -275,10 +312,14 @@ class Hub:
 
     # ---------------- status snapshot ----------------
 
-    def status(self, owner: bool) -> dict:
+    def status(self, owner: bool, unlocked: bool = False) -> dict:
         d = self.device
         online = self.device_online()
         report = d.report if owner else {k: v for k, v in d.report.items() if k in PUBLIC_DEVICE_FIELDS}
+        if not unlocked and is_hidden(report.get("personality")):
+            # The robot is in a hidden mode: don't reveal which one, or its face.
+            report = {**report, "personality": SECRET_ID, "expression": SECRET_ID, "persona_mood": ""}
+        hidden_mode = is_hidden(self.personality) and not unlocked
         heartbeat_age = (time.monotonic() - d.last_seen_mono) if d.last_seen_mono else None
 
         device = {
@@ -303,8 +344,8 @@ class Hub:
             },
             "device": device,
             "personality": {
-                "id": self.personality,
-                "name": PERSONALITIES[self.personality].name,
+                "id": SECRET_ID if hidden_mode else self.personality,
+                "name": SECRET_NAME if hidden_mode else PERSONALITIES[self.personality].name,
                 "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.personality_since)),
             },
             "activity": list(self.activity)[:10],
