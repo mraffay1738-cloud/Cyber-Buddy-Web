@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from fastapi import WebSocket
 
 from .config import Settings
+from .personalities import DEFAULT_PERSONALITY, PERSONALITIES, normalize_personality
 
 log = logging.getLogger("cyberbuddy.hub")
 
@@ -25,10 +26,11 @@ DEVICE_FIELDS = {
     "mood": str, "expression": str, "chat_emotion": str, "thinking": bool,
     "last_interaction_s": int, "free_heap": int,
     "wifi_reconnects": int, "server_reconnects": int,
+    "personality": str, "reacting": bool,
 }
 # Visible to everyone; the rest (ssid, ip, heap, counters) only to the owner.
 PUBLIC_DEVICE_FIELDS = {"uptime_s", "rssi", "mood", "expression", "chat_emotion",
-                        "thinking", "last_interaction_s"}
+                        "thinking", "last_interaction_s", "personality", "reacting"}
 
 
 def now_iso() -> str:
@@ -71,6 +73,11 @@ class Hub:
         self._lock = asyncio.Lock()
         self._watchdog: asyncio.Task | None = None
         self._was_online = False
+        # The active personality. The server is the source of truth; after a server
+        # restart it adopts the robot's (the robot keeps its mode across reboots).
+        self.personality: str = DEFAULT_PERSONALITY
+        self.personality_since: float = time.time()
+        self.personality_chosen = False     # set by the owner since this server started
 
     # ---------------- lifecycle ----------------
 
@@ -212,15 +219,42 @@ class Hub:
         await self.broadcast({"type": "status", "status": self.status(owner=False)})
         await self.broadcast({"type": "status", "status": self.status(owner=True)}, owner_only=True)
 
+    # ---------------- personality ----------------
+
+    async def set_personality(self, personality: str) -> bool:
+        """Owner switched the mode. Returns whether the robot got it right away."""
+        changed = personality != self.personality
+        self.personality = personality
+        self.personality_chosen = True
+        if changed:
+            self.personality_since = time.time()
+            name = PERSONALITIES[personality].name
+            self.add_activity("Back to normal mode" if personality == DEFAULT_PERSONALITY
+                              else f"{name} turned on: touch pads and emotions are off")
+        delivered = await self.send_to_device({"type": "set_personality", "personality": personality})
+        await self.broadcast({"type": "personality", "personality": personality}, owner_only=False)
+        await self.broadcast_status()
+        return delivered
+
+    def adopt_device_personality(self, reported: object) -> None:
+        """Called on the robot's hello: keep its mode if the owner hasn't picked one since boot."""
+        personality = normalize_personality(reported)
+        if personality and not self.personality_chosen and personality != self.personality:
+            log.info("Adopting the robot's personality %s after a server restart", personality)
+            self.personality = personality
+            self.personality_since = time.time()
+
     # ---------------- history & activity ----------------
 
-    def add_history(self, role: str, text: str, source: str, emotion: str | None = None) -> dict:
+    def add_history(self, role: str, text: str, source: str, emotion: str | None = None,
+                    personality: str = DEFAULT_PERSONALITY) -> dict:
         entry = {
             "id": next(self._ids),
             "role": role,               # "user" or "ai"
             "text": text,
             "source": source,           # "web" or "device"
             "emotion": emotion,
+            "personality": personality,
             "time": now_iso(),
         }
         self.history.append(entry)
@@ -228,6 +262,11 @@ class Hub:
 
     def clear_history(self) -> None:
         self.history.clear()
+
+    def recent_context(self, personality: str, turns: int = 3) -> list[dict]:
+        """The last few messages of this personality, oldest first, for the AI's memory."""
+        same = [e for e in self.history if e.get("personality") == personality]
+        return same[-turns * 2:]
 
     def add_activity(self, text: str) -> None:
         self.activity.appendleft({"time": now_iso(), "text": text})
@@ -261,6 +300,11 @@ class Hub:
                 "time": now_iso(),
             },
             "device": device,
+            "personality": {
+                "id": self.personality,
+                "name": PERSONALITIES[self.personality].name,
+                "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.personality_since)),
+            },
             "activity": list(self.activity)[:10],
             "heartbeat_interval_s": self.settings.heartbeat_interval_s,
             "offline_after_s": self.settings.device_offline_after_s,

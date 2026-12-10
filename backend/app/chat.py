@@ -14,13 +14,16 @@ import logging
 
 from .ai import AIClient, AIError
 from .hub import Hub
+from .personalities import PERSONALITIES
 
 log = logging.getLogger("cyberbuddy.chat")
 
 
 async def run_chat(hub: Hub, ai: AIClient, message: str, source: str) -> dict:
     """source is "web" or "device". Raises AIError if the AI fails."""
-    user_entry = hub.add_history("user", message, source)
+    personality = hub.personality            # fixed for this exchange, even if switched mid-reply
+    context = hub.recent_context(personality)
+    user_entry = hub.add_history("user", message, source, personality=personality)
     await hub.broadcast({"type": "chat", "entry": user_entry}, owner_only=True)
     await hub.broadcast({"type": "thinking", "on": True, "source": source}, owner_only=True)
 
@@ -31,14 +34,16 @@ async def run_chat(hub: Hub, ai: AIClient, message: str, source: str) -> dict:
     log.info("Chat from %s (%d chars)", source, len(message))
 
     try:
-        result = await ai.ask(message)
+        result = await ai.ask(message, personality=personality, context=context)
     except AIError as error:
         await hub.broadcast({"type": "thinking", "on": False}, owner_only=True)
         await hub.broadcast({"type": "chat_error", "error": str(error), "source": source}, owner_only=True)
         await hub.send_to_device({"type": "chat_error", "error": str(error)})
         raise
 
-    ai_entry = hub.add_history("ai", result.reply, source, result.emotion)
+    uses_emotions = PERSONALITIES[personality].uses_emotions
+    ai_entry = hub.add_history("ai", result.reply, source,
+                               result.emotion if uses_emotions else None, personality=personality)
     await hub.broadcast({"type": "thinking", "on": False}, owner_only=True)
     await hub.broadcast({"type": "chat", "entry": ai_entry}, owner_only=True)
 
@@ -47,10 +52,14 @@ async def run_chat(hub: Hub, ai: AIClient, message: str, source: str) -> dict:
         "reply": result.reply,
         "emotion": result.emotion,
         "source": source,
+        "personality": personality,
     })
 
     where = "website" if source == "web" else "Serial Monitor"
-    hub.add_activity(f"Chat via {where}: AI answered with {result.emotion.lower()}")
+    if uses_emotions:
+        hub.add_activity(f"Chat via {where}: AI answered with {result.emotion.lower()}")
+    else:
+        hub.add_activity(f"Chat via {where}: answered in {PERSONALITIES[personality].name}")
     await hub.broadcast_status()
     log.info("AI replied (%s), delivered to device: %s", result.emotion, delivered)
 

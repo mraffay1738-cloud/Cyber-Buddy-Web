@@ -28,6 +28,7 @@
     <nav class="nav" id="nav" aria-label="Main">
       <a href="#/dashboard" data-route="dashboard">Dashboard</a>
       <a href="#/chat" data-route="chat">AI Chat</a>
+      <a href="#/modes" data-route="modes">Modes</a>
       <a href="#/device" data-route="device">Device</a>
       <a href="#/emotions" data-route="emotions">Emotions</a>
       <a href="#/hardware" data-route="hardware">Hardware</a>
@@ -80,7 +81,7 @@
         <article class="stat"><h3>Robot</h3><p class="stat-value" id="stat-device">—</p><p class="stat-sub" id="stat-device-sub"></p></article>
         <article class="stat"><h3>Last heartbeat</h3><p class="stat-value" id="stat-heartbeat">—</p><p class="stat-sub">every <span class="js-hb-interval">10</span> s</p></article>
         <article class="stat"><h3>Current face</h3><p class="stat-value" id="stat-expression">—</p><p class="stat-sub" id="stat-expression-sub"></p></article>
-        <article class="stat"><h3>Mode</h3><p class="stat-value" id="stat-mode">—</p><p class="stat-sub">touch mood</p></article>
+        <article class="stat"><h3>Personality</h3><p class="stat-value" id="stat-mode">—</p><p class="stat-sub" id="stat-mode-sub">touch mood: —</p></article>
         <article class="stat"><h3>Wi-Fi signal</h3><p class="stat-value" id="stat-signal">—</p><p class="stat-sub" id="stat-signal-sub"></p></article>
         <article class="stat"><h3>Robot uptime</h3><p class="stat-value" id="stat-uptime">—</p><p class="stat-sub">since power-on</p></article>
         <article class="stat"><h3>Last interaction</h3><p class="stat-value" id="stat-interaction">—</p><p class="stat-sub">touch or chat</p></article>
@@ -111,11 +112,11 @@
           <p class="eyebrow">AI Chat</p>
           <h1 id="chat-title">Talk to Cyber Buddy</h1>
         </div>
-        <p class="muted">The same AI as the robot's Serial Monitor. Every reply's emotion is sent to the OLED.</p>
+        <p class="muted">The same AI as the robot's Serial Monitor. Every reply shows up on the robot's OLED: as an emotion, or in the active personality's own face.</p>
       </div>
 
       <div class="chat-layout">
-        <article class="card chat-card">
+        <article class="card chat-card" id="chat-card">
           <header class="card-head">
             <h2>Conversation</h2>
             <div class="card-head-actions">
@@ -123,6 +124,12 @@
               <button class="btn btn-ghost btn-sm" id="chat-clear" type="button">Clear</button>
             </div>
           </header>
+
+          <a class="mode-banner" id="chat-mode-banner" href="#/modes" hidden>
+            <span class="mode-banner-dot"></span>
+            <span><strong id="chat-mode-name">GF Mode</strong> is on · <span id="chat-mode-tagline"></span></span>
+            <span class="mode-banner-link">Change</span>
+          </a>
 
           <div class="chat-log" id="chat-log" aria-live="polite" aria-label="Conversation">
             <p class="chat-empty muted" id="chat-empty">Say hello to start the conversation.</p>
@@ -160,10 +167,40 @@
           <p class="center"><span class="state-label" id="chat-face-label">—</span></p>
           <p class="muted small center" id="chat-face-note"></p>
           <hr>
-          <h3 class="small-title">Emotions the AI can choose</h3>
+          <h3 class="small-title" id="chat-legend-title">Emotions the AI can choose</h3>
           <ul class="chip-list" id="chat-legend"></ul>
+          <p class="muted small" id="chat-legend-off" hidden>Emotion faces are off while a personality mode is on: the mode's own face reacts to every reply.</p>
         </aside>
       </div>
+    </section>
+
+    <!-- ================= PERSONALITY MODES ================= -->
+    <section class="page" data-page="modes" aria-labelledby="modes-title" hidden>
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Personality Modes</p>
+          <h1 id="modes-title">Pick Cyber Buddy's personality</h1>
+        </div>
+        <p class="muted">One mode at a time, and it stays on until you switch it off. In a special mode the robot becomes that character: its own face, its own voice, its own head movement. Touch pads, sleep and emotion faces are switched off.</p>
+      </div>
+
+      <article class="card mode-hero" id="mode-hero">
+        <div class="device-bezel">
+          <canvas class="oled" id="mode-oled" aria-label="Face of the active personality"></canvas>
+        </div>
+        <div class="mode-hero-copy">
+          <p class="eyebrow">Active now</p>
+          <h2 class="mode-name" id="mode-active-name">Normal</h2>
+          <p class="muted" id="mode-active-tagline"></p>
+          <ul class="mode-rules" id="mode-rules"></ul>
+          <p class="small" id="mode-robot-state"></p>
+          <p class="small" id="mode-result" aria-live="polite"></p>
+        </div>
+      </article>
+
+      <h2 class="section-title">All personalities</h2>
+      <p class="muted small" id="mode-owner-hint">Anyone can see the active mode. Log in as the owner to switch it.</p>
+      <div class="mode-grid" id="mode-grid"></div>
     </section>
 
     <!-- ================= DEVICE STATUS ================= -->
@@ -199,6 +236,7 @@
           <article class="card owner-only" hidden>
             <header class="card-head"><h2>Remote emotion</h2><span class="muted small">owner</span></header>
             <p class="muted small">Shows an emotion on the OLED, exactly like an AI reply would. Touching the robot still takes priority.</p>
+            <p class="small error-text" id="remote-locked" hidden></p>
             <div class="emotion-buttons" id="remote-emotions"></div>
             <p class="small" id="remote-result" aria-live="polite"></p>
           </article>
@@ -244,6 +282,7 @@
           <header class="card-head"><h2>Which face wins?</h2></header>
           <p class="muted small">The firmware's expression controller picks one face, in this order:</p>
           <ol class="priority" id="emo-priority">
+            <li data-layer="personality"><strong>Personality</strong><span>GF · Roast · Crazy mode replace everything below</span></li>
             <li data-layer="touch"><strong>Touch</strong><span>Happy · Sad · Angry pads react instantly</span></li>
             <li data-layer="sleep"><strong>Sleep</strong><span>after 60 s without interaction</span></li>
             <li data-layer="thinking"><strong>Thinking</strong><span>while waiting for the AI</span></li>

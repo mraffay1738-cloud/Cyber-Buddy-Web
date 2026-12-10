@@ -40,8 +40,10 @@ class FakeAI:
         self.reply, self.emotion, self.fail = reply, emotion, fail
         self.calls = []
 
-    async def ask(self, message):
+    async def ask(self, message, personality="NORMAL", context=None):
         self.calls.append(message)
+        self.personalities = getattr(self, "personalities", []) + [personality]
+        self.contexts = getattr(self, "contexts", []) + [list(context or [])]
         if self.fail:
             raise AIError("The AI model did not answer in time. Please try again.")
         return AIResult(self.reply, self.emotion)
@@ -75,11 +77,14 @@ def login(client) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def connect_device(client, token=DEVICE_TOKEN, device_id="cyber-buddy-01"):
+def connect_device(client, token=DEVICE_TOKEN, device_id="cyber-buddy-01", personality=None):
     ws = client.websocket_connect("/ws/device")
     sock = ws.__enter__()
     client.open_sockets.append(ws)
-    sock.send_json({"type": "hello", "device_id": device_id, "token": token, "firmware": "test-1.0"})
+    hello = {"type": "hello", "device_id": device_id, "token": token, "firmware": "test-1.0"}
+    if personality:
+        hello["personality"] = personality
+    sock.send_json(hello)
     return ws, sock
 
 
@@ -275,7 +280,7 @@ def test_web_chat_reaches_device(make_client):
     assert response.json()["delivered_to_device"] is True
     assert sock.receive_json() == {"type": "thinking", "source": "web"}
     assert sock.receive_json() == {"type": "chat_result", "reply": "Hello! Nice to meet you.",
-                                   "emotion": "HAPPY", "source": "web"}
+                                   "emotion": "HAPPY", "source": "web", "personality": "NORMAL"}
 
 
 def test_device_chat_from_serial_monitor(make_client):
@@ -319,3 +324,70 @@ def test_live_socket_public_and_owner(make_client):
         assert live.receive_json()["type"] == "auth_ok"
         assert live.receive_json()["type"] == "status"
         assert live.receive_json()["type"] == "history"
+
+
+# ---------------- personalities ----------------
+
+def test_parse_plain_text_only_in_character_modes():
+    with pytest.raises(AIError):
+        parse_ai_content("Hey cutie, I missed you!")
+    result = parse_ai_content("Hey cutie, I missed you!", allow_plain_text=True)
+    assert (result.reply, result.emotion) == ("Hey cutie, I missed you!", "NEUTRAL")
+    wrapped = parse_ai_content('Sure! {"reply": "Burn.", "emotion": "HAPPY"} done')
+    assert wrapped.reply == "Burn."
+
+
+def test_personality_list_is_public_and_switch_is_owner_only(make_client):
+    client = make_client()
+    body = client.get("/api/personalities").json()
+    assert body["active"] == "NORMAL"
+    assert [p["id"] for p in body["personalities"]] == ["NORMAL", "GF", "ROAST", "CRAZY"]
+    assert "prompt" not in body["personalities"][0]                    # prompts stay on the server
+    assert client.post("/api/personality", json={"personality": "GF"}).status_code == 401
+    headers = login(client)
+    assert client.post("/api/personality", json={"personality": "BORED"}, headers=headers).status_code == 422
+    response = client.post("/api/personality", json={"personality": "roast"}, headers=headers)
+    assert response.status_code == 200 and response.json() == {"personality": "ROAST", "delivered_to_device": False}
+    assert client.get("/api/status").json()["personality"]["id"] == "ROAST"
+
+
+def test_personality_reaches_device_and_locks_emotions(make_client):
+    client = make_client()
+    headers = login(client)
+    ws, sock = connect_device(client)
+    assert sock.receive_json()["personality"] == "NORMAL"              # welcome
+    heartbeat(sock)
+    response = client.post("/api/personality", json={"personality": "CRAZY"}, headers=headers)
+    assert response.json()["delivered_to_device"] is True
+    assert sock.receive_json() == {"type": "set_personality", "personality": "CRAZY"}
+    emotion = {"command": "set_emotion", "emotion": "HAPPY"}
+    assert client.post("/api/device/command", json=emotion, headers=headers).status_code == 409
+    client.post("/api/personality", json={"personality": "NORMAL"}, headers=headers)
+    assert sock.receive_json() == {"type": "set_personality", "personality": "NORMAL"}
+    assert client.post("/api/device/command", json=emotion, headers=headers).status_code == 200
+
+
+def test_chat_uses_the_active_personality_and_its_memory(make_client):
+    client = make_client()
+    headers = login(client)
+    client.post("/api/chat", json={"message": "normal hi"}, headers=headers)
+    client.post("/api/personality", json={"personality": "GF"}, headers=headers)
+    first = client.post("/api/chat", json={"message": "hi babe"}, headers=headers).json()
+    client.post("/api/chat", json={"message": "miss me?"}, headers=headers)
+    ai = client.app.state.ai
+    assert ai.personalities == ["NORMAL", "GF", "GF"]
+    assert ai.contexts[1] == []                                         # normal chat isn't GF memory
+    assert [e["text"] for e in ai.contexts[2]] == ["hi babe", "Hello! Nice to meet you."]
+    assert first["ai"]["personality"] == "GF" and first["ai"]["emotion"] is None
+
+
+def test_server_restart_adopts_the_robots_personality(make_client):
+    client = make_client()
+    ws, sock = connect_device(client, personality="ROAST")
+    assert sock.receive_json()["personality"] == "ROAST"
+    assert client.get("/api/status").json()["personality"]["id"] == "ROAST"
+
+    chosen = make_client()                                              # owner already picked a mode
+    chosen.post("/api/personality", json={"personality": "NORMAL"}, headers=login(chosen))
+    ws2, sock2 = connect_device(chosen, personality="GF")
+    assert sock2.receive_json()["personality"] == "NORMAL"

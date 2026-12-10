@@ -28,6 +28,7 @@ Browser ──HTTPS / WebSocket──▶  Cyber Buddy server  ◀──secure We
 | Live robot status: online/offline from real heartbeats only | ✅ Done |
 | Emotion sync: website chat → robot's OLED, robot → dashboard | ✅ Done |
 | Owner remote emotion buttons | ✅ Done |
+| Personality modes: Normal, GF, Roast, Crazy (own AI voice, own animated OLED face, own head movement) | ✅ Done |
 | Robot reconnects by itself (backoff 2 s → 60 s, re-registers) | ✅ Done |
 | Automated tests (27 backend tests; browser-checked frontend) | ✅ Done |
 | ESP32 cloud mode (`cloud_link.cpp` in the firmware repo) | ✅ Builds. ⏳ Needs a test on the real robot |
@@ -77,12 +78,13 @@ backend/
     security.py   owner sessions, rate limiting
     config.py     settings from environment variables
     emotions.py   the 9 emotion names shared with the firmware
+    personalities.py  Normal / GF / Roast / Crazy: prompts, names, descriptions
   tests/          pytest suite
   .env.example    every setting, documented
 frontend/
-  index.html      all six pages (no build step)
+  index.html      all seven pages (no build step)
   css/styles.css  theme
-  js/             app.js (pages), oled.js (face renderer), chat.js, live.js, auth.js, api.js
+  js/             app.js (pages), oled.js (face renderer), chat.js, personality.js, live.js, auth.js, api.js
 docs/             API, deployment, ESP32 setup
 render.yaml       one-click Render deployment
 Dockerfile        for a VPS or any Docker host

@@ -14,6 +14,19 @@ export const H = 64;
 const LEFT_EYE_X = 10, RIGHT_EYE_X = 80, EYE_Y = 10;
 const EYE_W = 40, EYE_H = 35, EYE_R = 5;
 
+const GLYPHS = {
+  Z: [0x61, 0x51, 0x49, 0x45, 0x43],
+  H: [0x7F, 0x08, 0x08, 0x08, 0x7F],
+  A: [0x7C, 0x12, 0x11, 0x12, 0x7C],
+  Q: [0x02, 0x01, 0x59, 0x09, 0x06],     // ?
+  EXCL: [0x00, 0x00, 0x5F, 0x00, 0x00],  // !
+};
+
+// Personality modes (firmware personality.h)
+export const PERSONALITY_FACES = ["GF", "ROAST", "CRAZY"];
+export const REACT_MS = 3500;            // PERSONALITY_REACT_MS
+const INTRO_MS = 900;                    // PERSONALITY_INTRO_MS
+
 // ---------------- 1-bit frame buffer with Adafruit_GFX-style primitives ----------------
 
 class Frame {
@@ -94,15 +107,16 @@ class Frame {
     }
   }
 
-  // Classic 5x7 Adafruit font, only the "Z" the sleeping face needs.
-  charZ(x, y, size) {
-    const cols = [0x61, 0x51, 0x49, 0x45, 0x43];
+  // Classic 5x7 Adafruit font, only the glyphs the faces need.
+  glyph(cols, x, y, size = 1) {
     cols.forEach((bits, i) => {
       for (let r = 0; r < 8; r++) {
         if ((bits >> r) & 1) this.fillRect(x + i * size, y + r * size, size, size, 1);
       }
     });
   }
+
+  charZ(x, y, size) { this.glyph(GLYPHS.Z, x, y, size); }
 }
 
 // ---------------- helpers ported from face.cpp ----------------
@@ -292,9 +306,219 @@ const FACES = {
       else f.circle(x, 55, 2, WHITE);
     }
   },
+
+  // ---------- personality faces: ports of gfFace / roastFace / crazyFace ----------
+  // s.variant is "idle", "thinking" or "react"; s.reactAge is ms since the reaction began.
+
+  GF(f, s, h, t) {
+    const T = Math.floor(t), cxL = h.faceCX(true), cxR = h.faceCX(false), cy = 27;
+    floatingHearts(f, h, T, s.variant === "react" ? 2 : 3);   // the kiss uses the middle lane
+    const blush = () => {
+      for (let i = 0; i < 3; i++) {
+        f.line(cxL - 14 + i * 4, 47, cxL - 12 + i * 4, 44, WHITE);
+        f.line(cxR + 2 + i * 4, 47, cxR + 4 + i * 4, 44, WHITE);
+      }
+    };
+    const heartEye = (cx, r) => h.heart(cx, cy - r, r);
+
+    if (s.variant === "thinking") {
+      h.curve(cxL, cy + 2, 13, -6, 3);
+      h.curve(cxR, cy + 2, 13, -6, 3);
+      blush();
+      const active = Math.floor(T / 250) % 3;
+      for (let i = 0; i < 3; i++) h.heart(56 + i * 8, 51, i === active ? 2 : 1);
+      return;
+    }
+    if (s.variant === "react") {
+      const react = s.reactAge;
+      heartEye(cxL, 9 + Math.floor(T / 150) % 2);
+      h.curve(cxR, cy + 2, 13, -6, 3);
+      blush();
+      f.circle(64, 51, 3, WHITE);
+      f.circle(64, 51, 2, WHITE);
+      if (react < 1800) {
+        h.heart(64 + Math.round(3 * Math.sin(react / 120)), 44 - Math.floor(react * 40 / 1800), 1 + Math.floor(react * 3 / 1800));
+      }
+      return;
+    }
+    const beat = T % 1200;
+    const r = 7 + (beat < 120 ? 2 : (beat >= 240 && beat < 360) ? 1 : 0);
+    heartEye(cxL, r);
+    heartEye(cxR, r);
+    blush();
+    h.curve(60, 49, 4, 3, 2);
+    h.curve(68, 49, 4, 3, 2);
+  },
+
+  ROAST(f, s, h, t) {
+    const T = Math.floor(t), cxL = h.faceCX(true), cxR = h.faceCX(false), cy = 27;
+    const boredEye = (cx, px, py) => {
+      f.fillRoundRect(cx - 19, cy - 11, 38, 22, 8, WHITE);
+      f.fillCircle(cx + px, cy + py, 5, BLACK);
+      f.fillRect(cx - 20, cy - 12, 40, 10, BLACK);
+      f.line(cx - 19, cy - 2, cx + 19, cy - 2, WHITE);
+    };
+
+    if (s.variant === "thinking") {
+      const px = Math.round(10 * Math.cos(T / 260));
+      boredEye(cxL, px, 0);
+      boredEye(cxR, px, 0);
+      h.brow(cxL - 16, 12, cxL + 15, 12);
+      h.brow(cxR - 15, 12, cxR + 16, 12);
+      f.fillRect(55, 50, 18, 2, WHITE);
+      const active = Math.floor(T / 250) % 3;
+      for (let i = 0; i < 3; i++) {
+        if (i === active) f.fillCircle(56 + i * 8, 57, 1, WHITE);
+        else f.pixel(56 + i * 8, 57, WHITE);
+      }
+      flames(f, T, -3);
+      return;
+    }
+    if (s.variant === "react") {
+      const react = s.reactAge;
+      const gy = react < 600 ? -12 + Math.floor(react * 41 / 600) : 29;
+      boredEye(cxL, 0, 4);
+      boredEye(cxR, 0, 4);
+      for (const cx of [cxL, cxR]) {
+        f.fillRoundRect(cx - 19, gy - 10, 38, 20, 5, WHITE);
+        f.line(cx - 12, gy - 6, cx - 5, gy + 5, BLACK);
+        f.line(cx - 9, gy - 6, cx - 2, gy + 5, BLACK);
+      }
+      f.fillRect(cxL + 19, gy - 8, cxR - cxL - 38, 3, WHITE);
+      f.line(cxL - 19, gy - 7, 1, gy - 11, WHITE);
+      f.line(cxR + 19, gy - 7, 126, gy - 11, WHITE);
+      h.curve(64, 48, 12, 5, 3);
+      flames(f, T, 6);
+      return;
+    }
+    const side = Math.sin(T / 1800) > 0 ? 10 : -10;
+    boredEye(cxL, side, 4);
+    boredEye(cxR, side, 4);
+    h.brow(cxL - 16, 12, cxL + 15, 15);
+    h.curve(cxR, 11, 15, -4, 2);
+    f.fillRect(52, 51, 13, 2, WHITE);
+    h.brow(64, 51, 74, 46);
+    f.pixel(76, 45, WHITE);
+    flames(f, T, 0);
+  },
+
+  CRAZY(f, s, h, t) {
+    const T = Math.floor(t), cxL = h.faceCX(true), cxR = h.faceCX(false), cy = 27;
+    const glitch = (T % 1700) < 140;
+    let ox = glitch ? (Math.floor(T / 30) % 2 ? 3 : -3) : 0;
+
+    if (s.variant === "react") {
+      ox = Math.floor(T / 60) % 2 ? 2 : -2;
+      for (let d = 0; d < 3; d++) {
+        f.line(cxL - 10 + d + ox, cy - 9, cxL + 8 + d + ox, cy, WHITE);
+        f.line(cxL + 8 + d + ox, cy, cxL - 10 + d + ox, cy + 9, WHITE);
+        f.line(cxR + 10 - d + ox, cy - 9, cxR - 8 - d + ox, cy, WHITE);
+        f.line(cxR - 8 - d + ox, cy, cxR + 10 - d + ox, cy + 9, WHITE);
+      }
+      f.fillCircle(64 + ox, 44, 15, WHITE);
+      f.fillRect(48 + ox, 28, 33, 16, BLACK);
+      f.fillCircle(64 + ox, 44, 12, BLACK);
+      f.fillRect(51 + ox, 44, 27, 3, WHITE);
+      f.fillCircle(64 + ox, 56, 5, WHITE);
+      [[3, 14], [113, 14], [3, 40], [113, 40]].forEach(([x, y], i) => {
+        if ((Math.floor(T / 250) + i) % 2 === 0) { f.glyph(GLYPHS.H, x, y); f.glyph(GLYPHS.A, x + 6, y); }
+      });
+      if (glitch) glitchLines(f, 3);
+      return;
+    }
+
+    const thinking = s.variant === "thinking";
+    const spin = T / (thinking ? 60 : 180);
+    const twitch = Math.floor(T / 100) % 13 === 0 ? 3 : 0;
+    spiral(f, cxL + ox, cy, 13, spin);
+    spiral(f, cxR + ox + twitch, cy - 1, 10, -spin * 1.4);
+
+    if (thinking) {
+      for (let dx = -14; dx <= 14; dx++) {
+        const y = 53 + Math.trunc(3 * Math.sin(dx * 0.6 + T / 70));
+        f.fillRect(64 + dx + ox, y, 1, 2, WHITE);
+      }
+      f.glyph(GLYPHS.Q, 61 + Math.round(4 * Math.sin(T / 200)), 1);
+    } else {
+      const mx = 42 + ox + Math.round(2 * Math.sin(T / 130));
+      f.fillRoundRect(mx, 46, 44, 15, 6, WHITE);
+      f.fillRoundRect(mx + 2, 48, 40, 11, 4, BLACK);
+      for (let i = 0; i < 7; i++) f.fillRect(mx + 4 + i * 6, 48, 1, 11, WHITE);
+      f.fillRect(mx + 2, 53, 40, 1, WHITE);
+      if (twitch) f.glyph(GLYPHS.EXCL, 120, 2);
+    }
+    if (glitch) glitchLines(f, 4);
+  },
 };
 
-export const EXPRESSIONS = Object.keys(FACES);
+// ---------------- personality face helpers (ports from face.cpp) ----------------
+
+function floatingHearts(f, h, T, count) {
+  const xs = [5, 123, 64], y0s = [58, 58, 42], y1s = [14, 14, 6];
+  for (let i = 0; i < count; i++) {
+    const p = (T + i * 1000) % 3000;
+    const y = y0s[i] - Math.floor((y0s[i] - y1s[i]) * p / 3000);
+    const x = xs[i] + Math.round(2 * Math.sin((T + i * 700) / 300));
+    h.heart(x, y, p < 2000 ? 2 : 1);
+  }
+}
+
+function flame(f, x, base, hgt, lean) {
+  f.fillCircle(x, base - 3, 4, WHITE);
+  f.fillTriangle(x - 4, base - 3, x + 4, base - 3, x + lean, base - 3 - hgt, WHITE);
+  f.fillTriangle(x - 4, base - 4, x - 1, base - 4, x - 3 - lean, base - 4 - Math.trunc(hgt / 2), WHITE);
+  f.fillCircle(x, base - 2, 1, BLACK);
+  f.fillTriangle(x - 1, base - 2, x + 1, base - 2, x + Math.trunc(lean / 2), base - 3 - Math.trunc(hgt / 3), BLACK);
+}
+
+function flames(f, T, extra) {
+  const k = Math.floor(T / 90) % 3;
+  const lean = Math.floor(T / 120) % 3 - 1;
+  flame(f, 7, 64, 10 + k * 2 + extra, lean);
+  flame(f, 16, 64, 6 + ((k + 1) % 3) * 2 + Math.trunc(extra / 2), -lean);
+  flame(f, 121, 64, 10 + ((k + 2) % 3) * 2 + extra, -lean);
+  flame(f, 112, 64, 6 + k * 2 + Math.trunc(extra / 2), lean);
+}
+
+function spiral(f, cx, cy, radius, spin) {
+  const N = 40;
+  let lastX = cx, lastY = cy;
+  for (let k = 1; k <= N; k++) {
+    const a = k * 0.42 + spin;
+    const rr = radius * k / N;
+    const x = cx + Math.round(rr * Math.cos(a));
+    const y = cy + Math.round(rr * Math.sin(a));
+    f.line(lastX, lastY, x, y, WHITE);
+    f.line(lastX + 1, lastY, x + 1, y, WHITE);
+    lastX = x; lastY = y;
+  }
+  f.circle(cx, cy, radius + 3, WHITE);
+}
+
+function glitchLines(f, amount) {
+  const rnd = (a, b) => a + Math.floor(Math.random() * (b - a));
+  for (let i = 0; i < amount; i++) {
+    f.fillRect(0, rnd(0, H), W, 1 + rnd(0, 2), BLACK);
+    f.fillRect(rnd(0, 120), rnd(0, H), rnd(4, 20), 1, WHITE);
+  }
+}
+
+function irisWipe(f, age) {
+  const r = 4 + Math.floor(age * 72 / INTRO_MS);
+  for (let y = 0; y < H; y++) {
+    const dy = y - 32;
+    if (dy * dy >= r * r) { f.fillRect(0, y, W, 1, BLACK); continue; }
+    const dx = Math.floor(Math.sqrt(r * r - dy * dy));
+    if (64 - dx > 0) f.fillRect(0, y, 64 - dx, 1, BLACK);
+    if (64 + dx < W) f.fillRect(64 + dx, y, W - (64 + dx), 1, BLACK);
+  }
+  f.circle(64, 32, r, WHITE);
+}
+
+const isPersonalityFace = (name) => PERSONALITY_FACES.includes(name);
+
+/** The emotion faces (the gallery); personality faces are shown on the Modes page. */
+export const EXPRESSIONS = Object.keys(FACES).filter((name) => !isPersonalityFace(name));
 
 // ---------------- per-face motion, mirroring animations.cpp ----------------
 
@@ -353,7 +577,11 @@ const COLORS = {
 
 export class OledView {
   /** @param {HTMLCanvasElement} canvas  displayed at any size; drawn pixel-perfect */
-  constructor(canvas, { expression = "IDLE", animated = true } = {}) {
+  /**
+   * variant: "idle" | "thinking" | "react" (personality faces only).
+   * cycle: demo loop idle -> thinking -> react, for previews of a personality face.
+   */
+  constructor(canvas, { expression = "IDLE", animated = true, variant = "idle", cycle = false } = {}) {
     this.canvas = canvas;
     this.canvas.width = W;
     this.canvas.height = H;
@@ -364,12 +592,26 @@ export class OledView {
     this.offline = false;
     this.animated = animated;
     this.sim = { ox: 0, oy: 0, lastZ: 0, lastStep: 0, zs: [0, 1, 2].map(() => ({ active: false })) };
+    this.variant = variant;
+    this.cycle = cycle;
+    this.reactStart = -Infinity;
+    this.introStart = -Infinity;
     this.draw(1234);
   }
 
   setExpression(name) {
     const upper = String(name || "IDLE").toUpperCase();
-    this.expression = FACES[upper] ? upper : "IDLE";
+    const next = FACES[upper] ? upper : "IDLE";
+    // Switching into, out of or between personalities opens with the iris, like the robot.
+    const group = (e) => (isPersonalityFace(e) ? e : "NORMAL");
+    if (group(next) !== group(this.expression)) this.introStart = performance.now();
+    this.expression = next;
+  }
+
+  /** "idle" | "thinking" | "react". A new "react" restarts the reaction. */
+  setVariant(variant) {
+    if (variant === "react" && this.variant !== "react") this.reactStart = performance.now();
+    this.variant = variant;
   }
 
   setOffline(offline) { this.offline = offline; }
@@ -378,7 +620,16 @@ export class OledView {
     const f = this.frame;
     f.clear();
     const s = motionState(this.expression, t, this.sim);
+    if (this.cycle) {
+      const phase = Math.floor(t) % 10000;              // 4 s idle, 2.5 s thinking, 3.5 s reaction
+      s.variant = phase < 4000 ? "idle" : phase < 6500 ? "thinking" : "react";
+      s.reactAge = phase - 6500;
+    } else {
+      s.reactAge = t - this.reactStart;
+      s.variant = this.variant === "react" && (s.reactAge < 0 || s.reactAge >= REACT_MS) ? "idle" : this.variant;
+    }
     FACES[this.expression](f, s, makeHelpers(f, s), t);
+    if (t - this.introStart >= 0 && t - this.introStart < INTRO_MS) irisWipe(f, t - this.introStart);
 
     const on = this.offline ? COLORS.offline : COLORS.on;
     const data = this.image.data;
@@ -411,10 +662,14 @@ export function mountOled(canvas, options) {
   return view;
 }
 
-/** A still image of a face, e.g. next to a chat message. */
+/** A still image of a face, e.g. next to a chat message. Personality faces show their reaction. */
 export function staticFace(canvas, expression) {
   const view = new OledView(canvas, { expression, animated: false });
-  view.setExpression(expression);
+  view.expression = FACES[expression] ? expression : "IDLE";
+  if (isPersonalityFace(view.expression)) {
+    view.variant = "react";
+    view.reactStart = 1234 - 1000;
+  }
   view.draw(1234);
   return view;
 }

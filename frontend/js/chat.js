@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import { el, clockTime, title } from "./format.js";
 import { staticFace } from "./oled.js";
 import { faceFor } from "./emotions.js";
+import { PERSONALITY_FALLBACK, isSpecial } from "./personality.js";
 
 const MAX_LEN = 500;
 
@@ -71,26 +72,33 @@ export class ChatView {
     this.empty.hidden = true;
 
     const isAi = entry.role === "ai";
+    const mode = isSpecial(entry.personality) ? entry.personality : null;
+    const modeName = mode ? PERSONALITY_FALLBACK[mode].name : "";
     const meta = el("div", { class: "msg-meta" },
       el("time", { datetime: entry.time }, clockTime(entry.time)),
       entry.source === "device" ? el("span", {}, "· from the robot's Serial Monitor") : null,
-      isAi && entry.emotion ? el("span", { class: "msg-emotion" }, `· ${title(entry.emotion)}`) : null,
+      isAi && mode ? el("span", { class: "msg-mode" }, `· ${modeName}`) : null,
+      isAi && !mode && entry.emotion ? el("span", { class: "msg-emotion" }, `· ${title(entry.emotion)}`) : null,
     );
 
     let face = null;
     if (isAi) {
       const canvas = el("canvas", { "aria-hidden": "true" });
-      face = el("div", { class: "msg-face", title: title(entry.emotion) }, canvas);
-      staticFace(canvas, faceFor(entry.emotion));
+      face = el("div", { class: "msg-face", title: mode ? modeName : title(entry.emotion) }, canvas);
+      staticFace(canvas, mode || faceFor(entry.emotion));
     }
 
-    const node = el("div", { class: `msg ${isAi ? "msg-ai" : "msg-user"}` },
+    const node = el("div", { class: `msg ${isAi ? "msg-ai" : "msg-user"}`, dataset: mode ? { mode } : {} },
       face,
       el("div", {}, el("div", { class: "msg-bubble" }, entry.text), meta),
     );
     this.log.append(node);
     if (isAi) this.onReply(entry);
     if (scroll) this._scroll();
+  }
+
+  setPlaceholder(text) {
+    this.input.placeholder = text;
   }
 
   setThinking(on) {

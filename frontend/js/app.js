@@ -6,7 +6,8 @@ import { api } from "./api.js";
 import { auth, setupLoginDialog } from "./auth.js";
 import { LiveClient } from "./live.js";
 import { ChatView } from "./chat.js";
-import { mountOled, EXPRESSIONS } from "./oled.js";
+import { mountOled, EXPRESSIONS, PERSONALITY_FACES } from "./oled.js";
+import { PERSONALITY_IDS, PERSONALITY_FALLBACK, isSpecial, personalityFace } from "./personality.js";
 import { AI_EMOTIONS, FACE_INFO, LAYER_TEXT, activeLayer, faceFor } from "./emotions.js";
 import { el, setText, duration, ago, clockTime, title, signal, signalIcon } from "./format.js";
 
@@ -23,6 +24,9 @@ const state = {
   lastActivityKey: "",
   chatFaceUntil: 0,      // while > now, the chat face shows the last reply (robot offline)
   chatFaceEmotion: "IDLE",
+  chatThinking: false,   // the AI is answering (from the live socket)
+  personalities: { ...PERSONALITY_FALLBACK },   // replaced by GET /api/personalities
+  switching: false,      // a mode switch request is in flight
 };
 
 const oleds = {};
@@ -31,10 +35,11 @@ const chat = new ChatView({ onLoginRequest: () => login.open() });
 
 // ---------------- routing ----------------
 
-const ROUTES = ["dashboard", "chat", "device", "emotions", "hardware", "about"];
+const ROUTES = ["dashboard", "chat", "modes", "device", "emotions", "hardware", "about"];
 const PAGE_TITLES = {
   dashboard: "Cyber Buddy",
   chat: "AI Chat · Cyber Buddy",
+  modes: "Personality Modes · Cyber Buddy",
   device: "Device Status · Cyber Buddy",
   emotions: "Emotion Monitor · Cyber Buddy",
   hardware: "Hardware · Cyber Buddy",
@@ -78,6 +83,7 @@ function applyOwner(owner) {
   document.querySelectorAll(".owner-only").forEach((node) => { node.hidden = !owner; });
   chat.setOwner(owner);
   setText("dev-owner-note", owner ? "owner view" : "Wi-Fi name, IP and memory are owner-only");
+  renderModes();
 }
 
 $("auth-btn").addEventListener("click", () => {
@@ -130,6 +136,14 @@ const live = new LiveClient({
         break;
       case "thinking":
         chat.setThinking(!!message.on);
+        state.chatThinking = !!message.on;
+        renderFaces();
+        break;
+      case "personality":
+        if (state.status) {
+          state.status.personality = { ...(state.status.personality || {}), id: message.personality };
+          render();
+        }
         break;
       case "chat_error":
         if (message.source === "device") chat.showError(`Robot chat failed: ${message.error}`);
@@ -188,6 +202,23 @@ function report() {
   return deviceState() === "online" ? (state.status.device.report || {}) : null;
 }
 
+/** The active personality id (server's choice, public). */
+function activePersonality() {
+  const id = state.status?.personality?.id;
+  return PERSONALITY_IDS.includes(id) ? id : "NORMAL";
+}
+
+function personalityInfo(id = activePersonality()) {
+  return state.personalities[id] || PERSONALITY_FALLBACK[id] || PERSONALITY_FALLBACK.NORMAL;
+}
+
+/** idle / thinking / react for a personality face, from the robot's report. */
+function reportVariant(r) {
+  if (!r) return "idle";
+  if (r.thinking) return "thinking";
+  return r.reacting ? "react" : "idle";
+}
+
 function currentExpression() {
   const r = report();
   return r?.expression ? String(r.expression).toUpperCase() : null;
@@ -196,6 +227,8 @@ function currentExpression() {
 // ---------------- rendering ----------------
 
 function render() {
+  renderPersonalityTheme();
+  renderModes();
   renderPills();
   renderFaces();
   renderStats();
@@ -225,31 +258,57 @@ function renderFaces() {
   const ds = deviceState();
   const expression = currentExpression();
   const online = ds === "online" && !!expression;
+  const variant = reportVariant(report());
 
   for (const key of ["hero", "device", "emo"]) {
     oleds[key].setExpression(online ? expression : "IDLE");
+    oleds[key].setVariant(online ? variant : "idle");
     oleds[key].setOffline(!online);
     oleds[key].canvas.classList.toggle("offline", !online);
   }
 
-  const label = online ? title(expression) : DEVICE_WORDS[ds];
-  setText("hero-state", online ? `Live · ${title(expression)}` : DEVICE_WORDS[ds]);
+  const label = online ? faceLabel(expression) : DEVICE_WORDS[ds];
+  setText("hero-state", online ? `Live · ${faceLabel(expression)}` : DEVICE_WORDS[ds]);
   setText("hero-expression", online ? LAYER_TEXT[activeLayer(report())] : offlineHint(ds));
   setText("emo-current", label);
 
-  // Chat page face: the real robot when it's online; otherwise the last reply's
-  // emotion for a few seconds, clearly labelled as shown on this page only.
-  const showReply = !online && performance.now() < state.chatFaceUntil;
-  const chatFace = online ? expression : showReply ? state.chatFaceEmotion : "IDLE";
-  oleds.chat.setExpression(chatFace);
-  oleds.chat.setOffline(!online && !showReply);
-  oleds.chat.canvas.classList.toggle("offline", !online && !showReply);
-  setText("chat-face-label", online || showReply ? title(chatFace) : DEVICE_WORDS[ds]);
-  setText("chat-face-note", online
-    ? "This is the robot's real face, live."
-    : showReply
+  // Chat page face: the real robot when it's online. Otherwise a personality shows
+  // its own face (thinking / reacting with the chat), and Normal shows the last
+  // reply's emotion for a few seconds, clearly labelled as shown on this page only.
+  const personality = activePersonality();
+  const modeFace = personalityFace(personality);
+  let chatFace, chatVariant = "idle", lit, note;
+  if (online) {
+    chatFace = expression; chatVariant = variant; lit = true;
+    note = "This is the robot's real face, live.";
+  } else if (modeFace) {
+    chatFace = modeFace; lit = true;
+    chatVariant = state.chatThinking ? "thinking" : performance.now() < state.chatFaceUntil ? "react" : "idle";
+    note = "The robot is offline, so its face is shown here only.";
+  } else {
+    const showReply = performance.now() < state.chatFaceUntil;
+    chatFace = showReply ? state.chatFaceEmotion : "IDLE"; lit = showReply;
+    note = showReply
       ? "The robot is offline, so this reply's emotion is shown here only."
-      : "Replies still work while the robot is offline; they just won't reach its screen.");
+      : "Replies still work while the robot is offline; they just won't reach its screen.";
+  }
+  oleds.chat.setExpression(chatFace);
+  oleds.chat.setVariant(chatVariant);
+  oleds.chat.setOffline(!lit);
+  oleds.chat.canvas.classList.toggle("offline", !lit);
+  setText("chat-face-label", lit ? faceLabel(chatFace) : DEVICE_WORDS[ds]);
+  setText("chat-face-note", note);
+
+  // Modes page: the active personality's face (live from the robot when it agrees).
+  const robotShowsMode = online && (modeFace ? expression === modeFace : !PERSONALITY_FACES.includes(expression));
+  oleds.mode.setExpression(robotShowsMode ? expression : modeFace || "IDLE");
+  oleds.mode.setVariant(robotShowsMode ? variant : "idle");
+  oleds.mode.setOffline(false);
+}
+
+/** "GF Mode" for a personality face, "Happy" for an emotion. */
+function faceLabel(expression) {
+  return PERSONALITY_FACES.includes(expression) ? personalityInfo(expression).name : title(expression);
 }
 
 function offlineHint(ds) {
@@ -282,7 +341,10 @@ function renderStats() {
   const expression = currentExpression();
   setText("stat-expression", expression ? title(expression) : "—");
   setText("stat-expression-sub", r ? LAYER_TEXT[activeLayer(r)] : "");
-  setText("stat-mode", r?.mood ? title(r.mood) : "—");
+  setText("stat-mode", personalityInfo().name);
+  setText("stat-mode-sub", isSpecial(activePersonality())
+    ? "touch pads & emotions off"
+    : `touch mood: ${r?.mood ? title(r.mood) : "—"}`);
 
   if (r && Number.isFinite(r.rssi)) {
     const s = signal(r.rssi);
@@ -356,6 +418,7 @@ function renderDevice() {
   add("Touch mood", r?.mood ? title(r.mood) : null);
   add("Face on screen", r?.expression ? title(r.expression) : null);
   add("AI emotion", r?.chat_emotion ? title(r.chat_emotion) : null);
+  add("Personality", r?.personality ? personalityInfo(r.personality).name : null);
   if (auth.isOwner && device?.errors) {
     add("Wi-Fi network", r?.ssid);
     add("Local IP", r?.ip);
@@ -368,7 +431,10 @@ function renderDevice() {
 
   // Owner-only extras
   if (auth.isOwner) {
-    document.querySelectorAll("#remote-emotions button").forEach((b) => { b.disabled = ds !== "online"; });
+    const locked = isSpecial(activePersonality());
+    document.querySelectorAll("#remote-emotions button").forEach((b) => { b.disabled = ds !== "online" || locked; });
+    $("remote-locked").hidden = !locked;
+    setText("remote-locked", locked ? `Locked while ${personalityInfo().name} is on. Switch back to Normal on the Modes page.` : "");
     const errors = device?.errors || [];
     const list = $("dev-errors");
     list.replaceChildren(...(errors.length
@@ -390,10 +456,134 @@ function renderEmotionMonitor() {
     card.classList.toggle("active", card.dataset.face === expression);
   });
 
+  const special = isSpecial(activePersonality());
+  $("chat-legend").hidden = special;
+  $("chat-legend-title").hidden = special;
+  $("chat-legend-off").hidden = !special;
+
   const chatEmotion = r ? String(r.chat_emotion || "NEUTRAL").toUpperCase() : null;
   document.querySelectorAll("#chat-legend .chip").forEach((chip) => {
     chip.classList.toggle("active", chip.dataset.emotion === chatEmotion && chatEmotion !== "NEUTRAL");
   });
+}
+
+// ---------------- personality modes ----------------
+
+let lastTheme = "";
+function renderPersonalityTheme() {
+  const id = activePersonality();
+  if (id === lastTheme) return;
+  lastTheme = id;
+  document.body.dataset.personality = id;
+  const info = personalityInfo(id);
+  $("chat-mode-banner").hidden = !isSpecial(id);
+  setText("chat-mode-name", info.name);
+  setText("chat-mode-tagline", info.tagline);
+  chat.setPlaceholder(info.placeholder || PERSONALITY_FALLBACK.NORMAL.placeholder);
+}
+
+function renderModes() {
+  if (!$("mode-grid").childElementCount) return;     // built once the list arrives
+  const id = activePersonality();
+  const info = personalityInfo(id);
+  const special = isSpecial(id);
+  const ds = deviceState();
+  const robotMode = report()?.personality;
+
+  setText("mode-active-name", info.name);
+  setText("mode-active-tagline", info.tagline);
+  const rules = special
+    ? [["Voice", info.description], ["Face", info.face], ["Head", info.head],
+       ["Touch pads", "off"], ["Emotion faces & remote emotions", "locked"], ["Sleep", "off"]]
+    : [["Voice", info.description], ["Touch pads", "on: Happy · Sad · Angry"], ["Sleep", "after 60 s alone"],
+       ["Faces", "all 11 emotion faces"]];
+  $("mode-rules").replaceChildren(...rules.filter(([, v]) => v).map(([k, v]) =>
+    el("li", {}, el("strong", {}, k), el("span", {}, v))));
+
+  let robotText;
+  if (ds === "online") {
+    robotText = robotMode === id ? "✓ The robot is in this mode right now." : "Switching the robot…";
+  } else {
+    robotText = "The robot is offline: it switches to this mode as soon as it reconnects.";
+  }
+  setText("mode-robot-state", robotText);
+
+  setText("mode-owner-hint", auth.isOwner
+    ? "Turn a mode on and it stays on until you turn it off. Chats on the website and in the Serial Monitor both use it."
+    : "Anyone can see the active mode. Log in as the owner to switch it.");
+
+  document.querySelectorAll(".mode-card").forEach((card) => {
+    const active = card.dataset.mode === id;
+    card.classList.toggle("active", active);
+    const button = card.querySelector("button");
+    button.disabled = state.switching;
+    if (!auth.isOwner) {
+      button.textContent = active ? "Active" : "Owner only";
+      button.disabled = true;
+    } else if (card.dataset.mode === "NORMAL") {
+      button.textContent = active ? "Active" : "Back to normal";
+    } else {
+      button.textContent = active ? "Turn off" : "Turn on";
+    }
+    button.classList.toggle("btn-primary", !active && auth.isOwner);
+    button.classList.toggle("btn-ghost", active || !auth.isOwner);
+  });
+}
+
+function buildModeCards() {
+  const grid = $("mode-grid");
+  grid.replaceChildren();
+  for (const id of PERSONALITY_IDS) {
+    const info = personalityInfo(id);
+    const canvas = el("canvas", { class: "oled", "aria-hidden": "true" });
+    const button = el("button", { class: "btn btn-primary", type: "button" }, "Turn on");
+    button.addEventListener("click", () => {
+      const turningOff = activePersonality() === id && id !== "NORMAL";
+      switchPersonality(turningOff ? "NORMAL" : id);
+    });
+    grid.append(el("article", { class: "mode-card", dataset: { mode: id } },
+      el("div", { class: "device-bezel device-bezel-sm" }, canvas),
+      el("div", { class: "mode-card-body" },
+        el("h3", {}, info.name),
+        el("p", { class: "mode-tagline" }, info.tagline),
+        el("p", { class: "muted small" }, info.description || ""),
+        info.face && id !== "NORMAL" ? el("p", { class: "small" }, el("strong", {}, "Face: "), info.face) : null,
+        info.head && id !== "NORMAL" ? el("p", { class: "small" }, el("strong", {}, "Head: "), info.head) : null),
+      button));
+    // Normal previews the idle face; the others loop idle -> thinking -> reaction.
+    mountOled(canvas, id === "NORMAL" ? { expression: "IDLE" } : { expression: id, cycle: true });
+  }
+  renderModes();
+}
+
+async function loadPersonalities() {
+  try {
+    const data = await api("/api/personalities", { timeoutMs: 70000 });
+    for (const info of data.personalities || []) state.personalities[info.id] = info;
+    if (state.status) state.status.personality = { ...(state.status.personality || {}), id: data.active };
+  } catch { /* fallbacks stay */ }
+  lastTheme = "";
+  buildModeCards();
+  render();
+}
+
+async function switchPersonality(id) {
+  const result = $("mode-result");
+  state.switching = true;
+  renderModes();
+  try {
+    const answer = await api("/api/personality", { method: "POST", body: { personality: id } });
+    if (state.status) state.status.personality = { ...(state.status.personality || {}), id: answer.personality };
+    result.className = "small";
+    result.textContent = `${personalityInfo(id).name} is on.` +
+      (answer.delivered_to_device ? " The robot switched." : " The robot will switch when it's online.");
+  } catch (error) {
+    result.className = "small error-text";
+    result.textContent = error.status === 401 ? "Your login expired. Please log in again." : error.message;
+  } finally {
+    state.switching = false;
+    render();
+  }
 }
 
 // ---------------- one-time page setup ----------------
@@ -403,6 +593,7 @@ function buildStaticParts() {
   oleds.chat = mountOled($("chat-oled"));
   oleds.device = mountOled($("device-oled"));
   oleds.emo = mountOled($("emo-oled"));
+  oleds.mode = mountOled($("mode-oled"));
 
   $("chat-legend").replaceChildren(...AI_EMOTIONS.map((name) =>
     el("li", { class: "chip", dataset: { emotion: name } }, title(name))));
@@ -425,8 +616,9 @@ function buildStaticParts() {
 
   chat.onReply = (entry) => {
     if (deviceState() !== "online") {
-      state.chatFaceEmotion = faceFor(entry.emotion);
-      state.chatFaceUntil = performance.now() + 8000;   // same as CHAT_EMOTION_DURATION_MS
+      state.chatFaceEmotion = isSpecial(entry.personality) ? entry.personality : faceFor(entry.emotion);
+      // same as CHAT_EMOTION_DURATION_MS, or the personality's reaction (PERSONALITY_REACT_MS)
+      state.chatFaceUntil = performance.now() + (isSpecial(entry.personality) ? 3500 : 8000);
       renderFaces();
     }
   };
@@ -462,6 +654,7 @@ route();
 render();
 live.start();
 refreshStatus();
+loadPersonalities();
 showVersion();
 auth.verify();
 

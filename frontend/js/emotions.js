@@ -29,10 +29,12 @@ export const FACE_INFO = {
 
 /**
  * Which layer of the firmware's expression controller is in charge.
- * Mirrors updateExpression(): touch > sleep > thinking > chat > idle.
+ * Mirrors updateExpression(): personality > touch > sleep > thinking > chat > idle.
  */
 export function activeLayer(report) {
   if (!report) return null;
+  const personality = String(report.personality || "NORMAL").toUpperCase();
+  if (personality !== "NORMAL") return "personality";
   const mood = String(report.mood || "").toUpperCase();
   if (["HAPPY", "SAD", "ANGRY"].includes(mood)) return "touch";
   if (mood === "SLEEPING") return "sleep";
@@ -43,6 +45,7 @@ export function activeLayer(report) {
 }
 
 export const LAYER_TEXT = {
+  personality: "A personality mode is on: its own face replaces the rest",
   touch: "Someone touched a pad",
   sleep: "Asleep: no interaction for a while",
   thinking: "Waiting for the AI to answer",

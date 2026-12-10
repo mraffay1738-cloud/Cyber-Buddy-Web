@@ -20,6 +20,7 @@ from .chat import run_chat
 from .config import APP_VERSION, Settings
 from .emotions import EMOTIONS, normalize_emotion
 from .hub import Hub, Viewer
+from .personalities import PERSONALITIES, normalize_personality, public_info
 from .security import (RateLimiter, client_ip, create_session_token, is_owner,
                        require_owner, safe_equals, verify_session_token)
 
@@ -37,6 +38,10 @@ class LoginRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=MAX_MESSAGE_LENGTH)
+
+
+class PersonalityRequest(BaseModel):
+    personality: str = Field(min_length=1, max_length=20)
 
 
 class CommandRequest(BaseModel):
@@ -138,6 +143,26 @@ def _add_http_routes(app: FastAPI) -> None:
     async def emotions():
         return {"emotions": EMOTIONS}
 
+    @app.get("/api/personalities", tags=["personality"])
+    async def personalities(request: Request):
+        """All personalities and which one is on. Public: anyone can see the robot's mode."""
+        hub: Hub = request.app.state.hub
+        return {"active": hub.personality, "personalities": [public_info(p) for p in PERSONALITIES.values()]}
+
+    @app.post("/api/personality", tags=["personality"], dependencies=[Depends(require_owner)])
+    async def set_personality(body: PersonalityRequest, request: Request):
+        """Switches Cyber Buddy's personality. It stays on until it is switched again.
+
+        Works while the robot is offline too: it gets the mode when it reconnects.
+        """
+        personality = normalize_personality(body.personality)
+        if personality is None:
+            raise HTTPException(422, f"Unknown personality. Use one of: {', '.join(PERSONALITIES)}")
+        hub: Hub = request.app.state.hub
+        delivered = await hub.set_personality(personality)
+        log.info("Personality set to %s (robot got it: %s)", personality, delivered)
+        return {"personality": personality, "delivered_to_device": delivered}
+
     @app.post("/api/auth/login", tags=["auth"])
     async def login(body: LoginRequest, request: Request):
         settings: Settings = request.app.state.settings
@@ -185,6 +210,8 @@ def _add_http_routes(app: FastAPI) -> None:
     async def device_command(body: CommandRequest, request: Request):
         """Supported command: set_emotion (shows an emotion on the OLED, like an AI reply)."""
         hub: Hub = request.app.state.hub
+        if not PERSONALITIES[hub.personality].uses_emotions:
+            raise HTTPException(409, f"Emotions are locked while {PERSONALITIES[hub.personality].name} is on.")
         emotion = normalize_emotion(body.emotion)
         if body.emotion.strip().upper() not in EMOTIONS:
             raise HTTPException(422, f"Unknown emotion. Use one of: {', '.join(EMOTIONS)}")
@@ -227,7 +254,8 @@ def _add_websocket_routes(app: FastAPI) -> None:
     async def device_socket(websocket: WebSocket):
         """The ESP32 connects here (outgoing from the robot, so no open ports at home).
 
-        First message must be: {"type": "hello", "device_id": "...", "token": "...", "firmware": "..."}
+        First message must be: {"type": "hello", "device_id": "...", "token": "...", "firmware": "...",
+        "personality": "NORMAL"}  (personality is optional: the mode the robot remembers)
         """
         settings: Settings = websocket.app.state.settings
         hub: Hub = websocket.app.state.hub
@@ -252,11 +280,13 @@ def _add_websocket_routes(app: FastAPI) -> None:
             await _reject(websocket, 4403, "unknown device id: CLOUD_DEVICE_ID must equal DEVICE_ID")
             return
 
+        hub.adopt_device_personality(hello.get("personality"))
         await hub.device_connected(websocket, str(hello.get("firmware", "")))
         await websocket.send_json({
             "type": "welcome",
             "device_id": settings.device_id,
             "heartbeat_interval_s": settings.heartbeat_interval_s,
+            "personality": hub.personality,      # the robot switches to it right away
         })
 
         try:
