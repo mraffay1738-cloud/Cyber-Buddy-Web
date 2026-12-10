@@ -451,3 +451,24 @@ def test_a_hanging_ai_request_gives_up(monkeypatch):
     with pytest.raises(AIError):
         asyncio.run(client.ask("hi", personality="KELA"))
     assert time.time() - started < 5
+
+
+def test_kela_mood_word_is_removed_from_the_reply(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from app.ai import AIClient
+
+    def fake(content):
+        class Fake:
+            class chat:
+                class completions:
+                    @staticmethod
+                    async def create(**_):
+                        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+        return Fake
+
+    client = AIClient(make_settings())
+    monkeypatch.setattr(client, "_get_client", lambda: fake('{"reply": "Biryani? Abhi nahi. NARAZ", "mood": "NARAZ"}'))
+    assert asyncio.run(client.ask("hi", personality="KELA")).reply == "Biryani? Abhi nahi."
+    monkeypatch.setattr(client, "_get_client", lambda: fake('{"reply": "Naraz nahi hoon main!", "mood": "MAAN_GAYA"}'))
+    assert asyncio.run(client.ask("hi", personality="KELA")).reply == "Naraz nahi hoon main!"

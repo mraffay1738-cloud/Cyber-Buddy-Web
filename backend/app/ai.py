@@ -152,6 +152,10 @@ class AIClient:
         if persona.moods:
             # Unknown or missing mood: keep the default (still naraz).
             parsed.mood = parsed.mood if parsed.mood in persona.moods else persona.moods[0]
+            # Models sometimes also write the mood into the text ("... yaad nahi aaya. NARAZ").
+            names = "|".join(persona.moods)
+            cleaned = re.sub(rf"[\s(\[]*\b({names})\b[)\].!]*\s*$", "", parsed.reply, flags=re.IGNORECASE).strip()
+            parsed.reply = cleaned or parsed.reply
         else:
             parsed.mood = None
         return parsed
