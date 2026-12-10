@@ -5,8 +5,11 @@ prompt depends on the active personality (personalities.py): NORMAL answers with
 {"reply", "emotion"} and the 9 emotion names, the character modes with {"reply"}.
 """
 
+import asyncio
 import json
 import logging
+import re
+import time
 from dataclasses import dataclass
 
 from openai import AsyncOpenAI
@@ -29,6 +32,7 @@ class AIError(Exception):
 class AIResult:
     reply: str
     emotion: str
+    mood: str | None = None     # only for personalities with moods (KELA)
 
 
 def _load_json(raw: str):
@@ -60,6 +64,17 @@ def parse_ai_content(content: str | None, allow_plain_text: bool = False) -> AIR
     except json.JSONDecodeError as error:
         if allow_plain_text and raw and "{" not in raw:
             return AIResult(reply=raw[:1000], emotion="NEUTRAL")
+        if allow_plain_text:
+            # Cut-off JSON ('{"reply": "Jao, mujhe koi farq...'): keep what was written.
+            match = re.search(r'"reply"\s*:\s*"((?:[^"\\]|\\.)*)', raw)
+            if match and match.group(1).strip():
+                try:
+                    reply = json.loads(f'"{match.group(1)}"')
+                except json.JSONDecodeError:
+                    reply = match.group(1)
+                mood = re.search(r'"mood"\s*:\s*"([A-Za-z_]+)"', raw)
+                return AIResult(reply=reply.strip()[:1000], emotion="NEUTRAL",
+                                mood=mood.group(1).upper() if mood else None)
         raise AIError("The AI answer was not valid JSON.") from error
 
     if not isinstance(data, dict):
@@ -69,7 +84,9 @@ def parse_ai_content(content: str | None, allow_plain_text: bool = False) -> AIR
     if not isinstance(reply, str) or not reply.strip():
         raise AIError("The AI answer had no reply text.")
 
-    return AIResult(reply=reply.strip(), emotion=normalize_emotion(data.get("emotion")))
+    mood = data.get("mood")
+    return AIResult(reply=reply.strip(), emotion=normalize_emotion(data.get("emotion")),
+                    mood=mood.strip().upper() if isinstance(mood, str) else None)
 
 
 class AIClient:
@@ -106,17 +123,35 @@ class AIClient:
                 messages.append({"role": "assistant", "content": json.dumps({"reply": entry["text"]})})
         messages.append({"role": "user", "content": message})
 
-        try:
-            result = await client.chat.completions.create(
-                model=self.settings.openrouter_model,
-                messages=messages,
-            )
-        except Exception as error:  # network errors, timeouts, provider errors
-            log.warning("AI request failed: %s", type(error).__name__)
-            raise AIError("The AI model did not answer in time. Please try again.") from error
+        # OpenRouter keeps a slow request alive with filler bytes, so the client's read
+        # timeout never fires: give every attempt a hard deadline. Broken JSON gets one
+        # more try, but only while it still fits the website's wait (45 s).
+        attempt_limit = max(1.0, self.settings.ai_timeout_s * 2)
+        started = time.monotonic()
+        for attempt in range(2):
+            try:
+                result = await asyncio.wait_for(
+                    client.chat.completions.create(model=self.settings.openrouter_model, messages=messages),
+                    timeout=attempt_limit,
+                )
+            except Exception as error:  # network errors, timeouts, provider errors
+                log.warning("AI request failed: %s", type(error).__name__)
+                raise AIError("The AI model did not answer in time. Please try again.") from error
 
-        content = result.choices[0].message.content if result.choices else None
-        parsed = parse_ai_content(content, allow_plain_text=not persona.uses_emotions)
+            content = result.choices[0].message.content if result.choices else None
+            try:
+                parsed = parse_ai_content(content, allow_plain_text=not persona.uses_emotions)
+                break
+            except AIError as error:
+                if attempt == 1 or time.monotonic() - started + attempt_limit > 40:
+                    raise
+                log.info("Unusable AI answer (%s), asking again", error)
+
         if not persona.uses_emotions:
             parsed.emotion = "NEUTRAL"      # the character's own face replaces emotions
+        if persona.moods:
+            # Unknown or missing mood: keep the default (still naraz).
+            parsed.mood = parsed.mood if parsed.mood in persona.moods else persona.moods[0]
+        else:
+            parsed.mood = None
         return parsed

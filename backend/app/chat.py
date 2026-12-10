@@ -43,23 +43,28 @@ async def run_chat(hub: Hub, ai: AIClient, message: str, source: str) -> dict:
 
     uses_emotions = PERSONALITIES[personality].uses_emotions
     ai_entry = hub.add_history("ai", result.reply, source,
-                               result.emotion if uses_emotions else None, personality=personality)
+                               result.emotion if uses_emotions else None, personality=personality,
+                               mood=result.mood)
     await hub.broadcast({"type": "thinking", "on": False}, owner_only=True)
     await hub.broadcast({"type": "chat", "entry": ai_entry}, owner_only=True)
 
-    delivered = await hub.send_to_device({
+    device_message = {
         "type": "chat_result",
         "reply": result.reply,
         "emotion": result.emotion,
         "source": source,
         "personality": personality,
-    })
+    }
+    if result.mood:
+        device_message["mood"] = result.mood       # e.g. KELA: NARAZ / MAAN_GAYA
+    delivered = await hub.send_to_device(device_message)
 
     where = "website" if source == "web" else "Serial Monitor"
     if uses_emotions:
         hub.add_activity(f"Chat via {where}: AI answered with {result.emotion.lower()}")
     else:
-        hub.add_activity(f"Chat via {where}: answered in {PERSONALITIES[personality].name}")
+        mood = f" ({result.mood.replace('_', ' ').lower()})" if result.mood else ""
+        hub.add_activity(f"Chat via {where}: answered in {PERSONALITIES[personality].name}{mood}")
     await hub.broadcast_status()
     log.info("AI replied (%s), delivered to device: %s", result.emotion, delivered)
 

@@ -27,6 +27,7 @@ const state = {
   chatThinking: false,   // the AI is answering (from the live socket)
   personalities: { ...PERSONALITY_FALLBACK },   // replaced by GET /api/personalities
   switching: false,      // a mode switch request is in flight
+  personaMood: "NARAZ",  // KELA's mood from the last reply (used while the robot is offline)
 };
 
 const oleds = {};
@@ -140,6 +141,7 @@ const live = new LiveClient({
         renderFaces();
         break;
       case "personality":
+        if (message.personality === "KELA") state.personaMood = "NARAZ";   // always starts out naraz
         if (state.status) {
           state.status.personality = { ...(state.status.personality || {}), id: message.personality };
           render();
@@ -259,10 +261,12 @@ function renderFaces() {
   const expression = currentExpression();
   const online = ds === "online" && !!expression;
   const variant = reportVariant(report());
+  const robotMood = report()?.persona_mood || "";
 
   for (const key of ["hero", "device", "emo"]) {
     oleds[key].setExpression(online ? expression : "IDLE");
     oleds[key].setVariant(online ? variant : "idle");
+    oleds[key].setMood(online ? robotMood : "");
     oleds[key].setOffline(!online);
     oleds[key].canvas.classList.toggle("offline", !online);
   }
@@ -294,6 +298,7 @@ function renderFaces() {
   }
   oleds.chat.setExpression(chatFace);
   oleds.chat.setVariant(chatVariant);
+  oleds.chat.setMood(online ? robotMood : state.personaMood);
   oleds.chat.setOffline(!lit);
   oleds.chat.canvas.classList.toggle("offline", !lit);
   setText("chat-face-label", lit ? faceLabel(chatFace) : DEVICE_WORDS[ds]);
@@ -303,6 +308,7 @@ function renderFaces() {
   const robotShowsMode = online && (modeFace ? expression === modeFace : !PERSONALITY_FACES.includes(expression));
   oleds.mode.setExpression(robotShowsMode ? expression : modeFace || "IDLE");
   oleds.mode.setVariant(robotShowsMode ? variant : "idle");
+  oleds.mode.setMood(robotShowsMode ? robotMood : state.personaMood);
   oleds.mode.setOffline(false);
 }
 
@@ -551,7 +557,9 @@ function buildModeCards() {
         info.head && id !== "NORMAL" ? el("p", { class: "small" }, el("strong", {}, "Head: "), info.head) : null),
       button));
     // Normal previews the idle face; the others loop idle -> thinking -> reaction.
-    mountOled(canvas, id === "NORMAL" ? { expression: "IDLE" } : { expression: id, cycle: true });
+    // Kela alternates between naraz and forgiven loops.
+    mountOled(canvas, id === "NORMAL" ? { expression: "IDLE" }
+      : { expression: id, cycle: personalityInfo(id).moods?.length ? "moods" : true });
   }
   renderModes();
 }
@@ -573,6 +581,7 @@ async function switchPersonality(id) {
   renderModes();
   try {
     const answer = await api("/api/personality", { method: "POST", body: { personality: id } });
+    if (answer.personality === "KELA" && activePersonality() !== "KELA") state.personaMood = "NARAZ";
     if (state.status) state.status.personality = { ...(state.status.personality || {}), id: answer.personality };
     result.className = "small";
     result.textContent = `${personalityInfo(id).name} is on.` +
@@ -615,6 +624,7 @@ function buildStaticParts() {
   }
 
   chat.onReply = (entry) => {
+    if (entry.mood) state.personaMood = entry.mood;      // KELA: naraz / maan gaya
     if (deviceState() !== "online") {
       state.chatFaceEmotion = isSpecial(entry.personality) ? entry.personality : faceFor(entry.emotion);
       // same as CHAT_EMOTION_DURATION_MS, or the personality's reaction (PERSONALITY_REACT_MS)

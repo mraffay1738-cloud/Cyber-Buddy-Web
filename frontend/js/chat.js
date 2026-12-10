@@ -78,6 +78,8 @@ export class ChatView {
       el("time", { datetime: entry.time }, clockTime(entry.time)),
       entry.source === "device" ? el("span", {}, "· from the robot's Serial Monitor") : null,
       isAi && mode ? el("span", { class: "msg-mode" }, `· ${modeName}`) : null,
+      isAi && entry.mood ? el("span", { class: "msg-mood", dataset: { mood: entry.mood } },
+        entry.mood === "MAAN_GAYA" ? "· maan gaya" : "· naraz") : null,
       isAi && !mode && entry.emotion ? el("span", { class: "msg-emotion" }, `· ${title(entry.emotion)}`) : null,
     );
 
@@ -85,7 +87,7 @@ export class ChatView {
     if (isAi) {
       const canvas = el("canvas", { "aria-hidden": "true" });
       face = el("div", { class: "msg-face", title: mode ? modeName : title(entry.emotion) }, canvas);
-      staticFace(canvas, mode || faceFor(entry.emotion));
+      staticFace(canvas, mode || faceFor(entry.emotion), entry.mood || "");
     }
 
     const node = el("div", { class: `msg ${isAi ? "msg-ai" : "msg-user"}`, dataset: mode ? { mode } : {} },

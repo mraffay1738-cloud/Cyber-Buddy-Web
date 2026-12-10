@@ -36,8 +36,8 @@ def make_settings(**overrides) -> Settings:
 
 
 class FakeAI:
-    def __init__(self, reply="Hello! Nice to meet you.", emotion="HAPPY", fail=False):
-        self.reply, self.emotion, self.fail = reply, emotion, fail
+    def __init__(self, reply="Hello! Nice to meet you.", emotion="HAPPY", fail=False, mood=None):
+        self.reply, self.emotion, self.fail, self.mood = reply, emotion, fail, mood
         self.calls = []
 
     async def ask(self, message, personality="NORMAL", context=None):
@@ -46,7 +46,7 @@ class FakeAI:
         self.contexts = getattr(self, "contexts", []) + [list(context or [])]
         if self.fail:
             raise AIError("The AI model did not answer in time. Please try again.")
-        return AIResult(self.reply, self.emotion)
+        return AIResult(self.reply, self.emotion, self.mood)
 
 
 @pytest.fixture
@@ -341,7 +341,7 @@ def test_personality_list_is_public_and_switch_is_owner_only(make_client):
     client = make_client()
     body = client.get("/api/personalities").json()
     assert body["active"] == "NORMAL"
-    assert [p["id"] for p in body["personalities"]] == ["NORMAL", "GF", "ROAST", "CRAZY"]
+    assert [p["id"] for p in body["personalities"]] == ["NORMAL", "GF", "ROAST", "CRAZY", "KELA"]
     assert "prompt" not in body["personalities"][0]                    # prompts stay on the server
     assert client.post("/api/personality", json={"personality": "GF"}).status_code == 401
     headers = login(client)
@@ -391,3 +391,63 @@ def test_server_restart_adopts_the_robots_personality(make_client):
     chosen.post("/api/personality", json={"personality": "NORMAL"}, headers=login(chosen))
     ws2, sock2 = connect_device(chosen, personality="GF")
     assert sock2.receive_json()["personality"] == "NORMAL"
+
+
+def test_parse_reads_a_mood():
+    assert parse_ai_content('{"reply": "Jao.", "mood": "naraz"}').mood == "NARAZ"
+    assert parse_ai_content('{"reply": "Hi", "emotion": "HAPPY"}').mood is None
+
+
+def test_kela_mode_sends_its_mood_to_the_robot_and_remembers_longer(make_client):
+    client = make_client()
+    headers = login(client)
+    ws, sock = connect_device(client)
+    sock.receive_json()
+    heartbeat(sock)
+    client.post("/api/personality", json={"personality": "KELA"}, headers=headers)
+    assert sock.receive_json() == {"type": "set_personality", "personality": "KELA"}
+    client.app.state.ai = FakeAI(reply="Chalo theek hai, maaf kiya... lekin yaad rahega.", mood="MAAN_GAYA")
+    for i in range(6):
+        body = client.post("/api/chat", json={"message": f"sorry {i}"}, headers=headers).json()
+    assert body["ai"]["personality"] == "KELA" and body["ai"]["mood"] == "MAAN_GAYA"
+    assert body["ai"]["emotion"] is None
+    sock.receive_json()                                                  # thinking
+    result = sock.receive_json()
+    assert result["type"] == "chat_result" and result["mood"] == "MAAN_GAYA" and result["personality"] == "KELA"
+    assert len(client.app.state.ai.contexts[-1]) == 10                   # 5 exchanges of memory
+    emotion = {"command": "set_emotion", "emotion": "HAPPY"}
+    assert client.post("/api/device/command", json=emotion, headers=headers).status_code == 409
+
+
+def test_normal_chat_result_has_no_mood(make_client):
+    client = make_client()
+    body = client.post("/api/chat", json={"message": "hi"}, headers=login(client)).json()
+    assert body["ai"]["mood"] is None
+
+
+def test_cut_off_json_is_rescued_only_in_character_modes():
+    cut = '{"reply": "Jao, mujhe koi farq nahi parta", "mood": "NARAZ"'
+    with pytest.raises(AIError):
+        parse_ai_content(cut)
+    result = parse_ai_content(cut, allow_plain_text=True)
+    assert (result.reply, result.mood) == ("Jao, mujhe koi farq nahi parta", "NARAZ")
+
+
+def test_a_hanging_ai_request_gives_up(monkeypatch):
+    """OpenRouter can keep a request open forever; the hard deadline must end it."""
+    import asyncio
+    from app.ai import AIClient
+
+    class Hanging:
+        class chat:
+            class completions:
+                @staticmethod
+                async def create(**_):
+                    await asyncio.sleep(60)
+
+    client = AIClient(make_settings(ai_timeout_s=0.2))
+    monkeypatch.setattr(client, "_get_client", lambda: Hanging)
+    started = time.time()
+    with pytest.raises(AIError):
+        asyncio.run(client.ask("hi", personality="KELA"))
+    assert time.time() - started < 5

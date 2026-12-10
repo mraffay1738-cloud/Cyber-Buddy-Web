@@ -20,10 +20,14 @@ const GLYPHS = {
   A: [0x7C, 0x12, 0x11, 0x12, 0x7C],
   Q: [0x02, 0x01, 0x59, 0x09, 0x06],     // ?
   EXCL: [0x00, 0x00, 0x5F, 0x00, 0x00],  // !
+  M: [0x7F, 0x02, 0x0C, 0x02, 0x7F],
+  P: [0x7F, 0x09, 0x09, 0x09, 0x06],
 };
 
 // Personality modes (firmware personality.h)
-export const PERSONALITY_FACES = ["GF", "ROAST", "CRAZY"];
+export const PERSONALITY_FACES = ["GF", "ROAST", "CRAZY", "KELA"];
+// Kela Kha Gya's sulking loop (KELA_CYCLE_MS / KELA_PEEK_AT / KELA_HMPH_AT)
+const KELA_CYCLE_MS = 6000, KELA_PEEK_AT = 3500, KELA_HMPH_AT = 4300;
 export const REACT_MS = 3500;            // PERSONALITY_REACT_MS
 const INTRO_MS = 900;                    // PERSONALITY_INTRO_MS
 
@@ -154,7 +158,7 @@ function makeHelpers(f, s) {
     f.fillRoundRect(LEFT_EYE_X + s.eyeOffsetX, drawY, width, height, EYE_R, WHITE);
     f.fillRoundRect(RIGHT_EYE_X + s.eyeOffsetX, drawY, width, height, EYE_R, WHITE);
   };
-  return { faceCX, faceCY, mouthY, curve, brow, glossyEye, sparkle, heart, eyes };
+  return { f, faceCX, faceCY, mouthY, curve, brow, glossyEye, sparkle, heart, eyes };
 }
 
 // ---------------- the faces (same order and shapes as face.cpp) ----------------
@@ -449,7 +453,160 @@ const FACES = {
     }
     if (glitch) glitchLines(f, 4);
   },
+
+  // s.mood: "NARAZ" (default) or "MAAN_GAYA" once the AI has forgiven you.
+  KELA(f, s, h, t) {
+    const T = Math.floor(t), cxL = h.faceCX(true), cxR = h.faceCX(false), cy = 27;
+    const forgiven = s.mood === "MAAN_GAYA";
+    const blush = (y) => {
+      for (let i = 0; i < 3; i++) {
+        f.line(cxL - 14 + i * 4, y + 3, cxL - 12 + i * 4, y, WHITE);
+        f.line(cxR + 2 + i * 4, y + 3, cxR + 4 + i * 4, y, WHITE);
+      }
+    };
+    const dots = (x0, y, period, step) => {
+      const active = Math.floor(T / period) % 3;
+      for (let i = 0; i < 3; i++) {
+        if (i === active) f.fillCircle(x0 + i * step, y, 1, WHITE);
+        else f.pixel(x0 + i * step, y, WHITE);
+      }
+    };
+
+    banana(f, h, 118, 54, forgiven);
+
+    if (forgiven) {
+      if (s.variant === "react") {
+        h.curve(cxL, cy + 2, 13, -6, 3);
+        h.curve(cxR, cy + 2, 13, -6, 3);
+        blush(42);
+        h.curve(64, 47, 10, 5, 3);
+        h.heart(64, 10, 2 + Math.floor(T / 200) % 2);
+        return;
+      }
+      const thinking = s.variant === "thinking";
+      const c = T % KELA_CYCLE_MS;
+      const glance = c >= KELA_PEEK_AT && c < KELA_HMPH_AT;
+      const px = thinking ? 0 : (glance ? 0 : 7);
+      const py = thinking ? -5 : 3;
+      h.glossyEye(cxL, cy + 2, 34, 26, 10, px, py, 6);
+      h.glossyEye(cxR, cy + 2, 34, 26, 10, px, py, 6);
+      h.brow(cxL - 13, 12, cxL + 13, 12);
+      h.curve(cxR, 11, 13, -3, 2);
+      blush(42);
+      if (thinking) dots(56, 52, 250, 8);
+      else h.curve(64, 49, 7, 3, 2);
+      return;
+    }
+
+    if (s.variant === "react") {
+      shutEyes(f, cxL, cxR, cy);
+      f.circle(cxL - 6, 45, 8, WHITE);
+      f.circle(cxR + 6, 45, 8, WHITE);
+      pout(h, 70);
+      vein(f, 121, 7, 5 + (Math.floor(T / 150) % 2) * 2);
+      hmph(f, 49, 1, true);
+      return;
+    }
+
+    if (s.variant === "thinking") {
+      if (T % 1500 >= 900) {
+        f.fillRoundRect(cxL - 10, cy, 20, 9, 3, WHITE);
+        f.fillCircle(cxL - 2, cy + 5, 3, BLACK);
+        for (let k = 0; k < 3; k++) f.line(cxR - 14, cy + 4 + k, cxR + 14, cy + k, WHITE);
+      } else {
+        shutEyes(f, cxL, cxR, cy);
+      }
+      f.circle(cxL - 6, 45, 5, WHITE);
+      f.circle(cxR + 6, 45, 5, WHITE);
+      pout(h, 70);
+      vein(f, 121, 7, 4);
+      dots(54, 60, 300, 8);
+      return;
+    }
+
+    const c = T % KELA_CYCLE_MS;
+    const puff = Math.floor(T / 400) % 2;
+    if (c < KELA_HMPH_AT) {
+      const px = c < KELA_PEEK_AT ? 10 : -3;
+      sulkEye(f, cxL, cy, px, true);
+      sulkEye(f, cxR, cy, px, false);
+      h.brow(cxL - 16, 12, cxL + 14, 17);
+      h.brow(cxR - 14, 17, cxR + 16, 12);
+      f.circle(cxL - 6, 45, 5 + puff, WHITE);
+      f.circle(cxR + 6, 45, 5 + puff, WHITE);
+      pout(h, 70);
+    } else {
+      shutEyes(f, cxL, cxR, cy - 3);
+      f.circle(cxL - 6, 43, 7, WHITE);
+      f.circle(cxR + 6, 43, 7, WHITE);
+      pout(h, 70);
+      hmph(f, 52, 1, false);
+    }
+    vein(f, 121, 7, 4 + puff);
+  },
 };
+
+// ---------------- Kela Kha Gya helpers (ports from face.cpp) ----------------
+
+function hmph(f, x, y, bang) {
+  f.glyph(GLYPHS.H, x, y); f.glyph(GLYPHS.M, x + 6, y);
+  f.glyph(GLYPHS.P, x + 12, y); f.glyph(GLYPHS.H, x + 18, y);
+  if (bang) f.glyph(GLYPHS.EXCL, x + 24, y);
+}
+
+function vein(f, x, y, s) {
+  for (let k = 0; k < 2; k++) {
+    f.line(x - s, y - 1 - k, x - 1 - k, y - 1 - k, WHITE);
+    f.line(x - 1 - k, y - 1 - k, x - 1 - k, y - s, WHITE);
+    f.line(x + 1 + k, y - s, x + 1 + k, y - 1 - k, WHITE);
+    f.line(x + 1 + k, y - 1 - k, x + s, y - 1 - k, WHITE);
+    f.line(x - s, y + 1 + k, x - 1 - k, y + 1 + k, WHITE);
+    f.line(x - 1 - k, y + 1 + k, x - 1 - k, y + s, WHITE);
+    f.line(x + 1 + k, y + s, x + 1 + k, y + 1 + k, WHITE);
+    f.line(x + 1 + k, y + 1 + k, x + s, y + 1 + k, WHITE);
+  }
+}
+
+function banana(f, h, x, y, peeled) {
+  f.fillCircle(x, y, 8, WHITE);
+  f.fillCircle(x + 4, y - 4, 8, BLACK);
+  if (peeled) {
+    f.fillCircle(x - 4, y - 10, 2, WHITE);
+    f.line(x - 3, y - 7, x - 9, y - 3, WHITE);
+    f.line(x - 2, y - 7, x + 2, y - 3, WHITE);
+  } else {
+    f.line(x - 3, y - 7, x - 5, y - 10, WHITE);
+    f.line(x - 2, y - 7, x - 4, y - 10, WHITE);
+  }
+}
+
+function sulkEye(f, cx, cy, px, leftEye) {
+  f.fillRoundRect(cx - 18, cy - 9, 36, 20, 8, WHITE);
+  f.fillCircle(cx + px, cy + 3, 6, BLACK);
+  f.fillCircle(cx + px - 2, cy + 1, 1, WHITE);
+  if (leftEye) f.fillTriangle(cx - 19, cy - 10, cx + 19, cy - 10, cx + 19, cy + 1, BLACK);
+  else f.fillTriangle(cx - 19, cy - 10, cx + 19, cy - 10, cx - 19, cy + 1, BLACK);
+}
+
+function shutEyes(f, cxL, cxR, cy) {
+  for (let k = 0; k < 3; k++) {
+    f.line(cxL - 13, cy + k, cxL + 13, cy + 4 + k, WHITE);
+    f.line(cxR - 13, cy + 4 + k, cxR + 13, cy + k, WHITE);
+  }
+  f.line(cxL - 13, cy + 2, cxL - 17, cy + 6, WHITE);
+  f.line(cxL - 6, cy + 3, cxL - 8, cy + 8, WHITE);
+  f.line(cxR + 13, cy + 2, cxR + 17, cy + 6, WHITE);
+  f.line(cxR + 6, cy + 3, cxR + 8, cy + 8, WHITE);
+  const brow = (x1, y1, x2, y2) => { f.line(x1, y1, x2, y2, WHITE); f.line(x1, y1 + 1, x2, y2 + 1, WHITE); };
+  brow(cxL - 14, cy - 11, cxL + 12, cy - 7);
+  brow(cxR - 12, cy - 7, cxR + 14, cy - 11);
+}
+
+function pout(h, mx) {
+  h.f.fillRoundRect(mx - 7, 47, 14, 10, 4, WHITE);
+  h.f.fillRoundRect(mx - 5, 49, 10, 6, 2, BLACK);
+  h.f.line(mx - 4, 52, mx + 3, 52, WHITE);
+}
 
 // ---------------- personality face helpers (ports from face.cpp) ----------------
 
@@ -581,7 +738,7 @@ export class OledView {
    * variant: "idle" | "thinking" | "react" (personality faces only).
    * cycle: demo loop idle -> thinking -> react, for previews of a personality face.
    */
-  constructor(canvas, { expression = "IDLE", animated = true, variant = "idle", cycle = false } = {}) {
+  constructor(canvas, { expression = "IDLE", animated = true, variant = "idle", cycle = false, mood = "" } = {}) {
     this.canvas = canvas;
     this.canvas.width = W;
     this.canvas.height = H;
@@ -594,6 +751,7 @@ export class OledView {
     this.sim = { ox: 0, oy: 0, lastZ: 0, lastStep: 0, zs: [0, 1, 2].map(() => ({ active: false })) };
     this.variant = variant;
     this.cycle = cycle;
+    this.mood = mood;
     this.reactStart = -Infinity;
     this.introStart = -Infinity;
     this.draw(1234);
@@ -608,6 +766,9 @@ export class OledView {
     this.expression = next;
   }
 
+  /** A personality's mood, e.g. KELA: "NARAZ" / "MAAN_GAYA". */
+  setMood(mood) { this.mood = mood || ""; }
+
   /** "idle" | "thinking" | "react". A new "react" restarts the reaction. */
   setVariant(variant) {
     if (variant === "react" && this.variant !== "react") this.reactStart = performance.now();
@@ -620,10 +781,13 @@ export class OledView {
     const f = this.frame;
     f.clear();
     const s = motionState(this.expression, t, this.sim);
+    s.mood = this.mood;
     if (this.cycle) {
       const phase = Math.floor(t) % 10000;              // 4 s idle, 2.5 s thinking, 3.5 s reaction
       s.variant = phase < 4000 ? "idle" : phase < 6500 ? "thinking" : "react";
       s.reactAge = phase - 6500;
+      // Kela previews: naraz on even loops, forgiven on odd ones.
+      if (this.cycle === "moods") s.mood = Math.floor(t / 10000) % 2 ? "MAAN_GAYA" : "NARAZ";
     } else {
       s.reactAge = t - this.reactStart;
       s.variant = this.variant === "react" && (s.reactAge < 0 || s.reactAge >= REACT_MS) ? "idle" : this.variant;
@@ -663,8 +827,8 @@ export function mountOled(canvas, options) {
 }
 
 /** A still image of a face, e.g. next to a chat message. Personality faces show their reaction. */
-export function staticFace(canvas, expression) {
-  const view = new OledView(canvas, { expression, animated: false });
+export function staticFace(canvas, expression, mood = "") {
+  const view = new OledView(canvas, { expression, animated: false, mood });
   view.expression = FACES[expression] ? expression : "IDLE";
   if (isPersonalityFace(view.expression)) {
     view.variant = "react";

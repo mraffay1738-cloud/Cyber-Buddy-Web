@@ -22,18 +22,22 @@ Errors look like `{"detail": "message"}`.
 | DELETE | `/api/history` | 🔒 | Clears the history. |
 | POST | `/api/device/command` | 🔒 | `{"command":"set_emotion","emotion":"HAPPY"}`. Returns 409 if the robot is offline or a personality mode is on, and 422 for an unknown emotion. |
 | GET | `/api/personalities` | 🔓 | `{"active":"NORMAL","personalities":[…]}`: id, name, tagline, description, face, head, placeholder, uses_emotions. The prompts stay on the server. |
-| POST | `/api/personality` | 🔒 | `{"personality":"GF"}` (`NORMAL`, `GF`, `ROAST`, `CRAZY`) returns `{"personality","delivered_to_device"}`. Stays on until switched again; an offline robot gets it when it reconnects. 422 for an unknown id. |
+| POST | `/api/personality` | 🔒 | `{"personality":"GF"}` (`NORMAL`, `GF`, `ROAST`, `CRAZY`, `KELA`) returns `{"personality","delivered_to_device"}`. Stays on until switched again; an offline robot gets it when it reconnects. 422 for an unknown id. |
 
 ### Personalities
 
-Only one is on at a time. `NORMAL` answers with `{"reply","emotion"}`; `GF`, `ROAST` and `CRAZY` answer in character with `{"reply"}` (plain text is accepted too) and their entries have `emotion: null`. Each chat also sends the AI the last 3 exchanges of the same personality, so it remembers the conversation. While a special mode is on, the robot shows that mode's face, and its touch pads, sleep and emotion faces are off.
+Only one is on at a time. `NORMAL` answers with `{"reply","emotion"}`; `GF`, `ROAST`, `CRAZY` and `KELA` answer in character with `{"reply"}` (plain text and cut-off JSON are accepted too) and their entries have `emotion: null`. Each chat also sends the AI the last exchanges of the same personality (3, or 5 for `KELA`), so it remembers the conversation.
+
+`KELA` (Kela Kha Gya) also has a mood: the AI answers `{"reply","mood"}` with `NARAZ` (sulking, the default) or `MAAN_GAYA` (forgiven). The mood is stored in the chat entry (`mood`), sent to the robot in `chat_result`, and the robot's face follows it. Other personalities have `mood: null`.
+
+Every AI request has a hard deadline (2 × `AI_TIMEOUT_S`), and an unusable answer is asked for once more if there is time. While a special mode is on, the robot shows that mode's face, and its touch pads, sleep and emotion faces are off.
 
 `/api/status` includes `"personality": {"id","name","since"}`.
 
 A chat entry looks like this:
 
 ```json
-{"id": 7, "role": "ai", "text": "Hi!", "source": "web", "emotion": "HAPPY", "personality": "NORMAL", "time": "2026-12-09T14:00:00Z"}
+{"id": 7, "role": "ai", "text": "Hi!", "source": "web", "emotion": "HAPPY", "personality": "NORMAL", "mood": null, "time": "2026-12-09T14:00:00Z"}
 ```
 
 Here `source` is `web` or `device` (typed in the robot's Serial Monitor).
@@ -92,7 +96,7 @@ Robot → server:
 
 | Message | Fields |
 |---|---|
-| `heartbeat` / `state` | Any of `uptime_s`, `rssi`, `ssid`, `ip`, `mood`, `expression`, `chat_emotion`, `thinking`, `last_interaction_s`, `personality`, `reacting`, `free_heap`, `wifi_reconnects`, `server_reconnects`. Unknown fields are ignored. `expression` is `GF`, `ROAST` or `CRAZY` in a personality mode, and `reacting` is true while that face reacts to a reply. |
+| `heartbeat` / `state` | Any of `uptime_s`, `rssi`, `ssid`, `ip`, `mood`, `expression`, `chat_emotion`, `thinking`, `last_interaction_s`, `personality`, `reacting`, `persona_mood`, `free_heap`, `wifi_reconnects`, `server_reconnects`. Unknown fields are ignored. `expression` is `GF`, `ROAST`, `CRAZY` or `KELA` in a personality mode, `persona_mood` is `NARAZ` / `MAAN_GAYA` in `KELA`, and `reacting` is true while that face reacts to a reply. |
 | `chat` | `message` (1–500 characters, 20 a minute) |
 | `error` | `message`, shown to the owner under "Reported errors" |
 
@@ -101,7 +105,7 @@ Server → robot:
 | Message | Meaning |
 |---|---|
 | `thinking` | Someone is chatting on the website. Show the thinking face. |
-| `chat_result` | `reply`, `emotion`, `source`, `personality`: show the emotion, or in a personality mode play that face's reaction |
+| `chat_result` | `reply`, `emotion`, `source`, `personality`, and `mood` for personalities that have one: show the emotion, or in a personality mode play that face's reaction |
 | `chat_error` | `error`: stop thinking |
 | `set_emotion` | `emotion`: the owner pressed an emotion button (ignored in a personality mode) |
 | `set_personality` | `personality`: switch modes and remember it |

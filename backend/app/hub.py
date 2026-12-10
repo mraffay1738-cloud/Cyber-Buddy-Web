@@ -26,11 +26,11 @@ DEVICE_FIELDS = {
     "mood": str, "expression": str, "chat_emotion": str, "thinking": bool,
     "last_interaction_s": int, "free_heap": int,
     "wifi_reconnects": int, "server_reconnects": int,
-    "personality": str, "reacting": bool,
+    "personality": str, "reacting": bool, "persona_mood": str,
 }
 # Visible to everyone; the rest (ssid, ip, heap, counters) only to the owner.
 PUBLIC_DEVICE_FIELDS = {"uptime_s", "rssi", "mood", "expression", "chat_emotion",
-                        "thinking", "last_interaction_s", "personality", "reacting"}
+                        "thinking", "last_interaction_s", "personality", "reacting", "persona_mood"}
 
 
 def now_iso() -> str:
@@ -247,7 +247,7 @@ class Hub:
     # ---------------- history & activity ----------------
 
     def add_history(self, role: str, text: str, source: str, emotion: str | None = None,
-                    personality: str = DEFAULT_PERSONALITY) -> dict:
+                    personality: str = DEFAULT_PERSONALITY, mood: str | None = None) -> dict:
         entry = {
             "id": next(self._ids),
             "role": role,               # "user" or "ai"
@@ -255,6 +255,7 @@ class Hub:
             "source": source,           # "web" or "device"
             "emotion": emotion,
             "personality": personality,
+            "mood": mood,               # the personality's mood for this reply (KELA), else None
             "time": now_iso(),
         }
         self.history.append(entry)
@@ -263,8 +264,9 @@ class Hub:
     def clear_history(self) -> None:
         self.history.clear()
 
-    def recent_context(self, personality: str, turns: int = 3) -> list[dict]:
+    def recent_context(self, personality: str, turns: int | None = None) -> list[dict]:
         """The last few messages of this personality, oldest first, for the AI's memory."""
+        turns = turns if turns is not None else PERSONALITIES[personality].memory_turns
         same = [e for e in self.history if e.get("personality") == personality]
         return same[-turns * 2:]
 
