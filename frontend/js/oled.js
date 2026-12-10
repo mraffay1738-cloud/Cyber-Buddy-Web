@@ -472,7 +472,7 @@ const FACES = {
       }
     };
 
-    banana(f, h, 118, 54, forgiven);
+    banana(f, h, 120, 56, forgiven);
 
     if (forgiven) {
       if (s.variant === "react") {
@@ -499,28 +499,19 @@ const FACES = {
     }
 
     if (s.variant === "react") {
-      shutEyes(f, cxL, cxR, cy);
-      f.circle(cxL - 6, 45, 8, WHITE);
-      f.circle(cxR + 6, 45, 8, WHITE);
-      pout(h, 70);
+      tearyEyes(f, h, cxL, cxR, cy, s.reactAge);
+      pout(h, 64 + (Math.floor(T / 80) % 2 ? 1 : -1));
       vein(f, 121, 7, 5 + (Math.floor(T / 150) % 2) * 2);
       hmph(f, 49, 1, true);
       return;
     }
 
     if (s.variant === "thinking") {
-      if (T % 1500 >= 900) {
-        f.fillRoundRect(cxL - 10, cy, 20, 9, 3, WHITE);
-        f.fillCircle(cxL - 2, cy + 5, 3, BLACK);
-        for (let k = 0; k < 3; k++) f.line(cxR - 14, cy + 4 + k, cxR + 14, cy + k, WHITE);
-      } else {
-        shutEyes(f, cxL, cxR, cy);
-      }
+      slitEyes(f, h, cxL, cxR, cy, T);
       f.circle(cxL - 6, 45, 5, WHITE);
       f.circle(cxR + 6, 45, 5, WHITE);
       pout(h, 70);
-      vein(f, 121, 7, 4);
-      dots(54, 60, 300, 8);
+      thoughtBubble(f, T);
       return;
     }
 
@@ -536,11 +527,9 @@ const FACES = {
       f.circle(cxR + 6, 45, 5 + puff, WHITE);
       pout(h, 70);
     } else {
-      shutEyes(f, cxL, cxR, cy - 3);
-      f.circle(cxL - 6, 43, 7, WHITE);
-      f.circle(cxR + 6, 43, 7, WHITE);
-      pout(h, 70);
-      hmph(f, 52, 1, false);
+      turnedAway(f, h, c - KELA_HMPH_AT);
+      pout(h, 92);
+      hmph(f, 16, 2, false);
     }
     vein(f, 121, 7, 4 + puff);
   },
@@ -588,18 +577,54 @@ function sulkEye(f, cx, cy, px, leftEye) {
   else f.fillTriangle(cx - 19, cy - 10, cx + 19, cy - 10, cx - 19, cy + 1, BLACK);
 }
 
-function shutEyes(f, cxL, cxR, cy) {
-  for (let k = 0; k < 3; k++) {
-    f.line(cxL - 13, cy + k, cxL + 13, cy + 4 + k, WHITE);
-    f.line(cxR - 13, cy + 4 + k, cxR + 13, cy + k, WHITE);
+function turnedAway(f, h, phase) {
+  [[74, 24], [106, 16]].forEach(([cx, w]) => {
+    f.fillRoundRect(cx - w / 2, 18, w, 18, 6, WHITE);
+    f.fillCircle(cx + w / 2 - 5, 30, 4, BLACK);
+    f.fillRect(cx - w / 2 - 1, 17, w + 2, 7, BLACK);
+  });
+  h.brow(62, 13, 86, 10);
+  h.brow(98, 10, 114, 12);
+  f.circle(70, 45, 7, WHITE);
+  const x = 52 - Math.floor(phase / 40);
+  f.circle(x, 40, 3, WHITE);
+  f.circle(x - 6, 37, 2, WHITE);
+  f.circle(x - 9, 43, 2, WHITE);
+}
+
+function slitEyes(f, h, cxL, cxR, cy, T) {
+  const px = (T % 2000) < 1400 ? 9 : -6;
+  for (const cx of [cxL, cxR]) {
+    f.fillRoundRect(cx - 18, cy - 1, 36, 9, 4, WHITE);
+    f.fillCircle(cx + px, cy + 3, 3, BLACK);
   }
-  f.line(cxL - 13, cy + 2, cxL - 17, cy + 6, WHITE);
-  f.line(cxL - 6, cy + 3, cxL - 8, cy + 8, WHITE);
-  f.line(cxR + 13, cy + 2, cxR + 17, cy + 6, WHITE);
-  f.line(cxR + 6, cy + 3, cxR + 8, cy + 8, WHITE);
-  const brow = (x1, y1, x2, y2) => { f.line(x1, y1, x2, y2, WHITE); f.line(x1, y1 + 1, x2, y2 + 1, WHITE); };
-  brow(cxL - 14, cy - 11, cxL + 12, cy - 7);
-  brow(cxR - 12, cy - 7, cxR + 14, cy - 11);
+  h.brow(cxL - 16, cy - 8, cxL + 14, cy - 4);
+  h.brow(cxR - 14, cy - 4, cxR + 16, cy - 8);
+}
+
+function thoughtBubble(f, T) {
+  f.fillCircle(80, 15, 1, WHITE);
+  f.fillCircle(86, 11, 2, WHITE);
+  f.fillRoundRect(92, 0, 32, 14, 6, WHITE);
+  f.fillRoundRect(94, 2, 28, 10, 4, BLACK);
+  const active = Math.floor(T / 300) % 3;
+  for (let i = 0; i < 3; i++) {
+    if (i === active) f.fillCircle(100 + i * 8, 7, 1, WHITE);
+    else f.pixel(100 + i * 8, 7, WHITE);
+  }
+}
+
+function tearyEyes(f, h, cxL, cxR, cy, react) {
+  [cxL, cxR].forEach((cx, k) => {
+    h.glossyEye(cx, cy + 1, 34, 28, 12, 0, 2, 9);
+    f.fillCircle(cx + 4, cy + 6, 2, WHITE);
+    const tx = k ? cx + 14 : cx - 14;
+    const ty = cy + 14 + Math.floor(react / 60) % 10;
+    f.fillCircle(tx, ty, 2, WHITE);
+    f.fillTriangle(tx - 2, ty, tx + 2, ty, tx, ty - 5, WHITE);
+  });
+  h.brow(cxL - 14, cy - 17, cxL + 10, cy - 22);
+  h.brow(cxR - 10, cy - 22, cxR + 12, cy - 17);
 }
 
 function pout(h, mx) {
