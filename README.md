@@ -1,5 +1,8 @@
 # Cyber Buddy: Web Platform
 
+[![CI](https://github.com/mraffay1738-cloud/Cyber-Buddy-Web/actions/workflows/ci.yml/badge.svg)](https://github.com/mraffay1738-cloud/Cyber-Buddy-Web/actions/workflows/ci.yml)
+[![Live demo](https://img.shields.io/badge/live-cyber--buddy--marx.onrender.com-e8742a)](https://cyber-buddy-marx.onrender.com)
+
 The online side of **Cyber Buddy**, an ESP32 desktop robot with an animated OLED face, touch sensors and a servo-driven head.
 
 This repository contains the server and website. The robot firmware lives in its own repository: [Cyber-Buddy](https://github.com/mraffay1738-cloud/Cyber-Buddy).
