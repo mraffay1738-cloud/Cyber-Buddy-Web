@@ -76,8 +76,10 @@ The firewall must allow port 8000, the same as for LOCAL mode.
 
 ## Security note
 
-The connection is **encrypted (TLS)**, but the ESP32 doesn't **verify the server's certificate** yet: the library calls `setInsecure()` when no certificate is given.
+The connection is **encrypted (TLS) and verified**. The robot only accepts the server if its certificate:
+- chains up to one of the root certificates in the firmware's `include/server_ca.h` (Google Trust Services, which Render uses, and Let's Encrypt), and
+- is issued for `CLOUD_HOST`.
 
-This protects against people passively listening. It does not protect against an active man-in-the-middle on the same network, who could pretend to be the server.
+So someone on the robot's Wi-Fi can't pretend to be the server and steal the device token. Certificates are only valid between two dates, so the robot first gets the time from internet time servers (`pool.ntp.org`, `time.google.com`, `time.cloudflare.com`).
 
-The device token is still never sent in plain text. To harden this later, pass the host's root CA certificate with `beginSslWithCA()` in `cloud_link.cpp`.
+If the host ever switches to a certificate authority that isn't in `server_ca.h`, the robot stops connecting and its log says to check that file: add that authority's root certificate there. `#define CLOUD_VERIFY_CERT 0` in `secrets.h` turns the check off, for debugging only.

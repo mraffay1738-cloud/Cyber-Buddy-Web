@@ -109,7 +109,7 @@ Dockerfile        for a VPS or any Docker host
 - A strict Content-Security-Policy is set, the site can't be framed, and robot data is shown as text, never as HTML.
 - Robot WebSocket frames are capped in size, and the device must send its token within 10 seconds.
 
-Known limitation: the ESP32 encrypts its connection but doesn't verify the server's certificate yet. This is documented in [ESP32_SETUP.md](docs/ESP32_SETUP.md#security-note).
+- The ESP32's connection is encrypted and the server's certificate is verified against pinned root certificates, so nobody on the robot's Wi-Fi can impersonate the server. See [ESP32_SETUP.md](docs/ESP32_SETUP.md#security-note).
 
 ## Documentation
 
