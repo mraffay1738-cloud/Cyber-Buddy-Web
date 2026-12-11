@@ -112,6 +112,16 @@ class RateLimiter:
         self.window_s = window_s
         self._events: dict[str, deque] = defaultdict(deque)
 
+    def blocked(self, key: str) -> bool:
+        """True if `key` is at the limit, without recording anything."""
+        now = time.monotonic()
+        events = self._events.get(key)
+        if not events:
+            return False
+        while events and now - events[0] > self.window_s:
+            events.popleft()
+        return len(events) >= self.limit
+
     def allow(self, key: str) -> bool:
         now = time.monotonic()
         events = self._events[key]

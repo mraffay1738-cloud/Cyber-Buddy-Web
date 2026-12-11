@@ -542,3 +542,30 @@ def test_live_socket_unlock(make_client):
         live.send_json({"type": "unlock", "token": headers["X-Unlock-Token"]})
         assert live.receive_json()["type"] == "unlock_ok"
         assert live.receive_json()["status"]["personality"]["id"] == "AMMI"
+
+
+# ---------------- hardening ----------------
+
+def test_api_docs_are_off_unless_enabled(make_client):
+    client = make_client()
+    assert client.get("/docs").status_code == 404 and client.get("/openapi.json").status_code == 404
+    assert make_client(api_docs=True).get("/openapi.json").status_code == 200
+
+
+def test_security_headers_on_pages_and_api(make_client):
+    client = make_client()
+    for path in ("/", "/api/health"):
+        headers = client.get(path).headers
+        assert headers["strict-transport-security"].startswith("max-age=")
+        assert "microphone=()" in headers["permissions-policy"]
+        assert headers["cross-origin-opener-policy"] == "same-origin"
+        csp = headers["content-security-policy"]
+        assert "connect-src 'self' wss://testserver ws://testserver;" in csp and "object-src 'none'" in csp
+
+
+def test_wrong_passwords_are_capped_per_hour(make_client):
+    client = make_client(login_rate_per_min=1000)
+    for _ in range(20):
+        assert client.post("/api/auth/login", json={"password": "guess"}).status_code == 401
+    # Even the right password is refused for the rest of the hour from this IP.
+    assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 429

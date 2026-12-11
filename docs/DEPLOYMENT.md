@@ -17,6 +17,7 @@ Whichever you pick, set these **environment variables** on the host. Never commi
 | `SESSION_SECRET` | A random value |
 | `DEVICE_TOKEN` | A random value, the same as `CLOUD_DEVICE_TOKEN` in the robot's `secrets.h` |
 | `SECRET_MODES_PASSWORD` | The password that unlocks the hidden personalities (Mehbooba, Kela Kha Gya, Ammi). Empty = they stay locked |
+| `API_DOCS` | Leave unset (off) on a public server: `/docs` would show everyone a map of the API |
 | `TRUST_PROXY` | `true` on Render or behind nginx; `false` when reached directly |
 
 To make a random value:

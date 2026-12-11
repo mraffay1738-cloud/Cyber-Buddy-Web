@@ -100,7 +100,11 @@ Dockerfile        for a VPS or any Docker host
 - The AI key stays on the server. It is never sent to the browser or the ESP32.
 - Chat and robot controls need the owner login. Everything else is public and read-only.
 - The public status hides the robot's Wi-Fi name, local IP and memory figures.
-- Rate limits apply to login, website chat and robot chat. A failed login is slowed down.
+- Rate limits apply to login, website chat and robot chat. A failed login is slowed down, and an IP gets at most 20 wrong passwords an hour.
+- Hidden personalities need a second password (`SECRET_MODES_PASSWORD`), checked only on the server; until then they are masked as "Secret Mode" everywhere.
+- The interactive API docs (`/docs`) are off on the live server (`API_DOCS`).
+- Security headers: HTTPS-only (HSTS), no camera / microphone / location access, cross-origin isolation, and a CSP that only lets the page connect back to its own server.
+- CI deploys only after every test passes, and the full git history has been checked for leaked secrets.
 - Every input is validated, and messages are limited to 500 characters.
 - A strict Content-Security-Policy is set, the site can't be framed, and robot data is shown as text, never as HTML.
 - Robot WebSocket frames are capped in size, and the device must send its token within 10 seconds.

@@ -80,6 +80,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         description="Website API, live updates and ESP32 connection for Cyber Buddy. "
                     "See docs/API.md for the WebSocket protocols.",
         lifespan=lifespan,
+        # No public map of the API on the live server (see Settings.api_docs).
+        docs_url="/docs" if settings.api_docs else None,
+        redoc_url="/redoc" if settings.api_docs else None,
+        openapi_url="/openapi.json" if settings.api_docs else None,
     )
     app.state.settings = settings
     app.state.hub = Hub(settings)
@@ -87,6 +91,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.chat_limiter = RateLimiter(settings.chat_rate_per_min)
     app.state.device_chat_limiter = RateLimiter(settings.device_chat_rate_per_min)
     app.state.login_limiter = RateLimiter(settings.login_rate_per_min)
+    # On top of the per-minute limit: at most 20 wrong passwords an hour per IP
+    # (owner login and the hidden-modes password counted separately).
+    app.state.failed_login_limiter = RateLimiter(20, 3600)
 
     if settings.allowed_origins:
         # Only needed when the frontend is hosted on a different domain.
@@ -103,12 +110,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["X-Frame-Options"] = "DENY"
+        # Browsers must only ever use HTTPS for this site (ignored over plain HTTP, e.g. locally).
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        # The page never needs these; nothing injected could ask for them either.
+        response.headers["Permissions-Policy"] = (
+            "camera=(), microphone=(), geolocation=(), payment=(), usb=(), "
+            "serial=(), bluetooth=(), interest-cohort=()"
+        )
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.headers["X-Permitted-Cross-Domain-Policies"] = "none"
         if not request.url.path.startswith(("/docs", "/redoc", "/openapi.json")):
+            # Live updates may only go to this same server (not any ws:// / wss:// host).
+            host = request.url.netloc
             response.headers["Content-Security-Policy"] = (
-                "default-src 'self'; script-src 'self'; "
+                "default-src 'self'; script-src 'self'; object-src 'none'; "
                 "style-src 'self' https://fonts.googleapis.com; "
                 "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; "
-                "connect-src 'self' ws: wss:; frame-ancestors 'none'; "
+                f"connect-src 'self' wss://{host} ws://{host}; frame-ancestors 'none'; "
                 "base-uri 'self'; form-action 'self'"
             )
         if request.url.path.startswith("/api/"):
@@ -166,11 +185,15 @@ def _add_http_routes(app: FastAPI) -> None:
     async def unlock_personalities(body: UnlockRequest, request: Request):
         """Reveals the hidden personalities for this browser (SECRET_MODES_PASSWORD)."""
         settings: Settings = request.app.state.settings
-        if not request.app.state.login_limiter.allow("unlock:" + client_ip(request)):
+        key = "unlock:" + client_ip(request)
+        if request.app.state.failed_login_limiter.blocked(key):
+            raise HTTPException(429, "Too many wrong passwords. Try again in an hour.")
+        if not request.app.state.login_limiter.allow(key):
             raise HTTPException(429, "Too many attempts. Wait a minute and try again.")
         if not settings.secret_modes_password or not settings.session_secret:
             raise HTTPException(503, "Hidden modes are not set up on the server (SECRET_MODES_PASSWORD).")
         if not safe_equals(body.password, settings.secret_modes_password):
+            request.app.state.failed_login_limiter.allow(key)
             log.warning("Wrong secret-modes password from %s", client_ip(request))
             await asyncio.sleep(0.5)
             raise HTTPException(401, "Wrong password.")
@@ -198,11 +221,14 @@ def _add_http_routes(app: FastAPI) -> None:
     @app.post("/api/auth/login", tags=["auth"])
     async def login(body: LoginRequest, request: Request):
         settings: Settings = request.app.state.settings
+        if request.app.state.failed_login_limiter.blocked("owner:" + client_ip(request)):
+            raise HTTPException(429, "Too many wrong passwords. Try again in an hour.")
         if not request.app.state.login_limiter.allow(client_ip(request)):
             raise HTTPException(429, "Too many login attempts. Wait a minute and try again.")
         if not settings.owner_password or not settings.session_secret:
             raise HTTPException(503, "Owner login is not configured on the server.")
         if not safe_equals(body.password, settings.owner_password):
+            request.app.state.failed_login_limiter.allow("owner:" + client_ip(request))
             log.warning("Failed owner login from %s", client_ip(request))
             await asyncio.sleep(0.5)
             raise HTTPException(401, "Wrong password.")
